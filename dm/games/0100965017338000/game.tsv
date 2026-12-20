@@ -15,8 +15,9 @@ app_category	public.app-category.board-games
 
 # ---- Versions ----
 build	v458752	2.3.0	main=d70ce1726c979e45ed4200e9c2b23b2a	subsdk0=ff2b1a8f14147dc58034940e78a104ef	sdk=fcd139127b9c99988c2613230db18e26
-package	v458752
-shader_versions	v458752
+build	v0	1.0.0	main=0451231f26f181157cec81b4385b5ed1	subsdk0=d0c48eef6dc2f1e7ac8b8dd5b5b03a60	sdk=1ea0b9fe6cd6867b18e374a5d53d7950
+package	v0
+shader_versions	v0
 
 # ---- Files ----
 # load order as on Horizon: main, subsdk*, sdk (subsdk0 = NintendoSDK_movie)

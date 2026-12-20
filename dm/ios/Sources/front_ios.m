@@ -18,6 +18,7 @@
 void dm_gamepad_active(void);
 #import "DmLayout.h"
 #import "DmGameMenu.h"
+#import "DmGameHub.h"
 
 void front_ios_boot(void);
 int front_ios_boot_ok(void);
@@ -431,6 +432,40 @@ void front_program_handoff(int index, const char *name) {   // front.h; on the g
     if (dispatch_semaphore_wait(added, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC))) LOG("[RED] front end: the notification for program %d was not scheduled within 2 s", index);
     else if (err) LOG("[RED] front end: the notification for program %d could not be scheduled: %s", index, err.localizedDescription.UTF8String);
     else LOG("front end: \"Starting %s\" shown, notification for program %d scheduled", nm.UTF8String, index);
+}
+void dm_ios_return_to_hub(void) {
+    dm_audio_suspend(1);
+    NSString *doc = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)[0];
+    [NSFileManager.defaultManager removeItemAtPath:[doc stringByAppendingPathComponent:@"program.bin"] error:nil];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIWindow *w = g_root.view.window; if (!w) return;
+        UIView *o = [[UIView alloc] initWithFrame:w.bounds];
+        o.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        o.backgroundColor = [UIColor colorWithWhite:0 alpha:0.88];
+        UILabel *lb = [[UILabel alloc] initWithFrame:CGRectInset(o.bounds, 40, 0)];
+        lb.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        lb.numberOfLines = 0; lb.textAlignment = NSTextAlignmentCenter; lb.textColor = UIColor.whiteColor;
+        lb.font = [UIFont systemFontOfSize:22 weight:UIFontWeightSemibold];
+        lb.text = @"Returning to Game Hub\u2026";
+        [o addSubview:lb]; [w addSubview:o];
+    });
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        if (notify_allowed()) {
+            UNMutableNotificationContent *c = [UNMutableNotificationContent new];
+            c.body = @"Tap to reopen NX Launcher";
+            UNNotificationRequest *r = [UNNotificationRequest requestWithIdentifier:@"dm.hub"
+                content:c trigger:[UNTimeIntervalNotificationTrigger triggerWithTimeInterval:1.0 repeats:NO]];
+            dispatch_semaphore_t added = dispatch_semaphore_create(0);
+            [UNUserNotificationCenter.currentNotificationCenter addNotificationRequest:r withCompletionHandler:^(NSError *e) {
+                (void)e; dispatch_semaphore_signal(added);
+            }];
+            dispatch_semaphore_wait(added, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC));
+        }
+        usleep(400 * 1000);
+        LOG("front end: returning to game hub (clean exit)");
+        fflush(stderr);
+        _exit(0);
+    });
 }
 void front_run(void (*guest)(void)) { guest(); }   // Already on main.m's big-stack thread
 

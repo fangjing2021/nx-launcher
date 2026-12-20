@@ -165,9 +165,337 @@ private struct LauncherView: View {
     }
 }
 
+private struct GameCatalogEntry: Decodable, Identifiable, Equatable {
+    let index: Int
+    let title_id: String
+    let name: String
+    let version: String
+    let romfs_marker: String
+    let shader_chain: String
+    let has_dlc: Bool?
+    var id: Int { index }
+}
+
+private struct GamesCatalog: Decodable {
+    let games: [GameCatalogEntry]
+}
+
+private final class HubViewModel: ObservableObject {
+    let games: [GameCatalogEntry]
+    @Published var selectedIndex: Int
+    @Published var statuses: [Int: Int32] = [:]
+    private var models: [Int: LauncherModel] = [:]
+
+    init(games: [GameCatalogEntry]) {
+        self.games = games
+        let saved = UserDefaults.standard.integer(forKey: "hub.lastGameIndex")
+        self.selectedIndex = games.contains(where: { $0.index == saved }) ? saved : (games.first?.index ?? 0)
+        refreshStatuses()
+    }
+
+    var selectedGame: GameCatalogEntry? {
+        games.first(where: { $0.index == selectedIndex }) ?? games.first
+    }
+
+    func refreshStatuses() {
+        var next: [Int: Int32] = [:]
+        for g in games {
+            next[g.index] = dm_ios_game_status(Int32(g.index), g.title_id, g.romfs_marker, g.shader_chain)
+        }
+        statuses = next
+    }
+
+    func model(for game: GameCatalogEntry) -> LauncherModel {
+        if let m = models[game.index] { return m }
+        let url = Bundle.main.resourceURL?
+            .appendingPathComponent("dm")
+            .appendingPathComponent("p\(game.index)")
+            .appendingPathComponent("launcher.json")
+        let settings: [Setting]
+        if let url, let data = try? Data(contentsOf: url),
+           let file = try? JSONDecoder().decode(SettingsFile.self, from: data) {
+            settings = file.settings
+        } else {
+            settings = []
+        }
+        let m = LauncherModel(settings, scope: game.title_id)
+        models[game.index] = m
+        return m
+    }
+
+    func icon(for game: GameCatalogEntry) -> UIImage? {
+        if let url = Bundle.main.resourceURL?
+            .appendingPathComponent("dm")
+            .appendingPathComponent("p\(game.index)")
+            .appendingPathComponent("icon.jpg"),
+           let img = UIImage(contentsOfFile: url.path) {
+            return img
+        }
+        return nil
+    }
+}
+
+private struct MultiGameHubView: View {
+    @StateObject var hub: HubViewModel
+    let launch: (GameCatalogEntry, LauncherModel) -> Void
+    @State private var memory = os_proc_available_memory()
+
+    var body: some View {
+        GeometryReader { geometry in
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack {
+                        Text("NX Launcher")
+                            .font(.title2.weight(.bold))
+                        Spacer()
+                        Button {
+                            hub.refreshStatuses()
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.body.weight(.semibold))
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Refresh game status")
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 18)
+                    .padding(.bottom, 10)
+
+                    ScrollView {
+                        LazyVStack(spacing: 10) {
+                            ForEach(hub.games) { game in
+                                let st = hub.statuses[game.index] ?? 0
+                                let ready = (st & 1) != 0
+                                let selected = hub.selectedIndex == game.index
+                                Button {
+                                    hub.selectedIndex = game.index
+                                    UserDefaults.standard.set(game.index, forKey: "hub.lastGameIndex")
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        if let img = hub.icon(for: game) {
+                                            Image(uiImage: img)
+                                                .resizable()
+                                                .aspectRatio(contentMode: .fill)
+                                                .frame(width: 56, height: 56)
+                                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                                        } else {
+                                            RoundedRectangle(cornerRadius: 12)
+                                                .fill(Color.white.opacity(0.12))
+                                                .frame(width: 56, height: 56)
+                                                .overlay(Image(systemName: "gamecontroller.fill").foregroundStyle(.secondary))
+                                        }
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(game.name)
+                                                .font(.headline)
+                                                .foregroundStyle(.primary)
+                                                .lineLimit(2)
+                                                .multilineTextAlignment(.leading)
+                                            HStack(spacing: 6) {
+                                                Text("v\(game.version)")
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                                Circle()
+                                                    .fill(ready ? Color.green : Color.orange)
+                                                    .frame(width: 7, height: 7)
+                                                Text(ready ? "Ready" : "Files needed")
+                                                    .font(.caption.weight(.medium))
+                                                    .foregroundStyle(ready ? .green : .orange)
+                                            }
+                                        }
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(10)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 14)
+                                            .fill(selected ? Color.accentColor.opacity(0.24) : Color.white.opacity(0.06))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 14)
+                                            .stroke(selected ? Color.accentColor : Color.clear, lineWidth: 1.5)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 16)
+                    }
+                }
+                .frame(width: max(260, geometry.size.width * 0.34), height: geometry.size.height)
+                .background(Color(UIColor.secondarySystemBackground).opacity(0.45))
+
+                Divider()
+
+                if let game = hub.selectedGame {
+                    HubGameDetailPane(
+                        game: game,
+                        icon: hub.icon(for: game),
+                        status: hub.statuses[game.index] ?? 0,
+                        m: hub.model(for: game),
+                        memory: memory,
+                        onPlay: { launch(game, hub.model(for: game)) }
+                    )
+                    .id(game.index)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .task {
+            while !Task.isCancelled {
+                memory = os_proc_available_memory()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+}
+
+private struct HubGameDetailPane: View {
+    let game: GameCatalogEntry
+    let icon: UIImage?
+    let status: Int32
+    @ObservedObject var m: LauncherModel
+    let memory: Int
+    let onPlay: () -> Void
+
+    private var hasRomFS: Bool { (status & 1) != 0 }
+    private var hasShaders: Bool { (status & 2) != 0 }
+    private var hasDLC: Bool { (status & 4) != 0 }
+
+    var body: some View {
+        List {
+            Section {
+                HStack(spacing: 16) {
+                    if let icon {
+                        Image(uiImage: icon)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: 84, height: 84)
+                            .clipShape(RoundedRectangle(cornerRadius: 18))
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(game.name)
+                            .font(.title2.weight(.bold))
+                        Text("Title ID: \(game.title_id)  •  v\(game.version)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        HStack(spacing: 8) {
+                            statusBadge("RomFS", ok: hasRomFS)
+                            statusBadge("Shaders", ok: hasShaders)
+                            if (game.has_dlc ?? false) || hasDLC {
+                                statusBadge("DLC", ok: hasDLC)
+                            }
+                        }
+                    }
+                    Spacer()
+                    Button(action: onPlay) {
+                        Text("Play")
+                            .font(.title3.weight(.semibold))
+                            .frame(minWidth: 100)
+                    }
+                    .controlSize(.large)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!hasRomFS)
+                }
+                .padding(.vertical, 6)
+
+                if !hasRomFS || !hasShaders {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Place game files in the Files app under:")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.orange)
+                        Text("On My iPad / NX Launcher / games / \(game.title_id) /")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                        if !hasRomFS {
+                            Text("• Missing RomFS.img")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
+                        if !hasShaders {
+                            Text("• Missing msl/b-\(game.shader_chain).img")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+
+            ForEach(m.sections, id: \.self) { section in
+                let rows = m.rows(in: section)
+                if !rows.isEmpty {
+                    Section(section) {
+                        ForEach(rows) { SettingRow(s: $0, m: m) }
+                    }
+                }
+            }
+            Section {
+                Button("Reset to tested defaults") { m.reset() }
+                    .disabled(!m.changed)
+            } footer: {
+                Text("Resets settings for \(game.name) only.")
+            }
+            CloudSavesSection()
+            Section {
+                HStack {
+                    Text("Memory available")
+                    Spacer()
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(memory), countStyle: .memory))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .contentMargins(.horizontal, 12, for: .scrollContent)
+    }
+
+    private func statusBadge(_ label: String, ok: Bool) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .font(.caption2)
+            Text(label)
+                .font(.caption2.weight(.semibold))
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background((ok ? Color.green : Color.orange).opacity(0.18))
+        .foregroundStyle(ok ? .green : .orange)
+        .clipShape(Capsule())
+    }
+}
+
 // Shows the launcher over the root view controller and calls done once the settings are in the environment; false (done is not called) when there is no launcher
 @_cdecl("dm_show_launcher")
 public func dmShowLauncher(_ viewController: UnsafeMutableRawPointer, _ done: @convention(c) () -> Void) -> Bool {
+    if dm_ios_is_hub_mode(),
+       let catUrl = Bundle.main.resourceURL?.appendingPathComponent("dm/games_catalog.json"),
+       let data = try? Data(contentsOf: catUrl),
+       let catalog = try? JSONDecoder().decode(GamesCatalog.self, from: data),
+       !catalog.games.isEmpty {
+        let parent = Unmanaged<UIViewController>.fromOpaque(viewController).takeUnretainedValue()
+        let hubModel = HubViewModel(games: catalog.games)
+        var host: UIViewController?
+        let view = MultiGameHubView(hub: hubModel) { game, model in
+            guard let h = host else { return }
+            guard dm_ios_select_game(Int32(game.index), game.title_id, game.romfs_marker, game.shader_chain) else {
+                hubModel.refreshStatuses()
+                return
+            }
+            host = nil
+            gameMenuModel = model
+            model.apply()
+            h.dismiss(animated: false) { done() }
+        }
+        let h = DmHostingController(rootView: view)
+        h.modalPresentationStyle = .fullScreen
+        host = h
+        parent.present(h, animated: false)
+        fputs("launcher: multi-game hub shown (\(catalog.games.count) games)\n", stderr)
+        return true
+    }
+
     // a game of several programs (main.m): the running program's settings, in its dm/p<N>
     let dir = getenv("DM_APP_DM").map { URL(fileURLWithPath: String(cString: $0)) } ?? Bundle.main.resourceURL?.appendingPathComponent("dm")
     guard let url = dir?.appendingPathComponent("launcher.json"), let data = try? Data(contentsOf: url) else { return false }

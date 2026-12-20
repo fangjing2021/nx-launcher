@@ -13,6 +13,7 @@
 #include "romfs_image.h"
 #include "romfs_identity.h"
 #include "player_env.h"
+#import "DmGameHub.h"
 #ifndef DM_PLAYER_BUILD
 #define DM_PLAYER_BUILD 0
 #endif
@@ -125,13 +126,154 @@ static void romfs_identity_report(NSString *doc) {
 }
 
 static NSString *program_env(void);
+static int g_hub_mode;
+
+static NSString *hub_romfs_for_game(int index, NSString *tid, NSString *marker) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *doc = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)[0];
+    NSString *res = NSBundle.mainBundle.resourcePath;
+    NSString *gdir = [[doc stringByAppendingPathComponent:@"games"] stringByAppendingPathComponent:tid];
+    for (NSString *img in romfs_document_images(gdir))
+        if (romfs_image_complete(img)) return img;
+    if (marker.length) {
+        NSString *rf = [gdir stringByAppendingPathComponent:@"romfs"];
+        if ([fm fileExistsAtPath:[rf stringByAppendingPathComponent:marker]]) return rf;
+    }
+    NSString *pdir = [res stringByAppendingPathComponent:[NSString stringWithFormat:@"p%d", index]];
+    NSString *bimg = [pdir stringByAppendingPathComponent:@"romfs.img"];
+    if (romfs_image_complete(bimg)) return bimg;
+    if (marker.length) {
+        NSString *brf = [pdir stringByAppendingPathComponent:@"romfs"];
+        if ([fm fileExistsAtPath:[brf stringByAppendingPathComponent:marker]]) return brf;
+    }
+    // Legacy single-game Kirby layout fallback (Documents/RomFS.img or Documents/romfs)
+    if ([tid caseInsensitiveCompare:@"01004D300C5AE000"] == NSOrderedSame) {
+        for (NSString *img in romfs_document_images(doc))
+            if (romfs_image_complete(img)) return img;
+        if (marker.length) {
+            NSString *rf = [doc stringByAppendingPathComponent:@"romfs"];
+            if ([fm fileExistsAtPath:[rf stringByAppendingPathComponent:marker]]) return rf;
+        }
+    }
+    return nil;
+}
+
+static BOOL dir_has_shaders(NSString *dir, NSString *chain) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    BOOL isDir = NO;
+    if (![fm fileExistsAtPath:dir isDirectory:&isDir] || !isDir) return NO;
+    if (chain.length) {
+        NSString *exact = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"b-%@.img", chain]];
+        if ([fm fileExistsAtPath:exact]) return YES;
+    }
+    for (NSString *f in [fm contentsOfDirectoryAtPath:dir error:nil]) {
+        if (([f hasPrefix:@"b-"] && [f hasSuffix:@".img"]) || [f hasSuffix:@".metallib"]) return YES;
+    }
+    return NO;
+}
+
+static NSString *hub_msl_for_game(int index, NSString *tid, NSString *chain) {
+    NSString *doc = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)[0];
+    NSString *res = NSBundle.mainBundle.resourcePath;
+    NSString *extMsl = [[[doc stringByAppendingPathComponent:@"games"] stringByAppendingPathComponent:tid] stringByAppendingPathComponent:@"msl"];
+    if (dir_has_shaders(extMsl, chain)) return extMsl;
+    NSString *bundled = [[res stringByAppendingPathComponent:@"msl"] stringByAppendingPathComponent:[NSString stringWithFormat:@"p%d", index]];
+    if (dir_has_shaders(bundled, chain)) return bundled;
+    return nil;
+}
+
+static NSString *hub_aoc_for_game(NSString *tid) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *doc = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)[0];
+    NSString *aoc = [[[doc stringByAppendingPathComponent:@"games"] stringByAppendingPathComponent:tid] stringByAppendingPathComponent:@"aoc"];
+    BOOL isDir = NO;
+    if (![fm fileExistsAtPath:aoc isDirectory:&isDir] || !isDir) return nil;
+    NSArray<NSString *> *items = [fm contentsOfDirectoryAtPath:aoc error:nil];
+    return items.count > 0 ? aoc : nil;
+}
+
+bool dm_ios_is_hub_mode(void) { return g_hub_mode != 0; }
+
+int dm_ios_game_status(int index, const char *title_id, const char *romfs_marker, const char *shader_chain) {
+    if (!title_id || !*title_id) return 0;
+    @autoreleasepool {
+        NSString *tid = @(title_id);
+        NSString *marker = romfs_marker ? @(romfs_marker) : @"";
+        NSString *chain = shader_chain ? @(shader_chain) : @"";
+        int mask = 0;
+        if (hub_romfs_for_game(index, tid, marker)) mask |= 1;
+        if (hub_msl_for_game(index, tid, chain)) mask |= 2;
+        if (hub_aoc_for_game(tid)) mask |= 4;
+        return mask;
+    }
+}
+
+bool dm_ios_select_game(int index, const char *title_id, const char *romfs_marker, const char *shader_chain) {
+    if (!title_id || !*title_id) return false;
+    @autoreleasepool {
+        NSFileManager *fm = NSFileManager.defaultManager;
+        NSString *doc = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)[0];
+        NSString *res = NSBundle.mainBundle.resourcePath;
+        NSString *tid = @(title_id);
+        NSString *marker = romfs_marker ? @(romfs_marker) : @"";
+        NSString *chain = shader_chain ? @(shader_chain) : @"";
+        NSString *romfs = hub_romfs_for_game(index, tid, marker);
+        if (!romfs) {
+            fprintf(stderr, "[RED] hub: RomFS missing for %s (index %d)\n", title_id, index);
+            return false;
+        }
+        NSString *prog = [NSString stringWithFormat:@"p%d", index];
+        NSString *dmdir = [[res stringByAppendingPathComponent:@"dm"] stringByAppendingPathComponent:prog];
+        NSString *msl = hub_msl_for_game(index, tid, chain) ?: [[res stringByAppendingPathComponent:@"msl"] stringByAppendingPathComponent:prog];
+        // Per-game save isolation: Documents/saves/<TitleID>/save (with legacy Documents/save fallback for Kirby)
+        NSString *saveRoot = [[doc stringByAppendingPathComponent:@"saves"] stringByAppendingPathComponent:tid];
+        NSString *saveDir = [saveRoot stringByAppendingPathComponent:@"save"];
+        if ([tid caseInsensitiveCompare:@"01004D300C5AE000"] == NSOrderedSame) {
+            NSString *legacySave = [doc stringByAppendingPathComponent:@"save"];
+            NSArray *newItems = [fm contentsOfDirectoryAtPath:saveDir error:nil];
+            NSArray *oldItems = [fm contentsOfDirectoryAtPath:legacySave error:nil];
+            if (newItems.count == 0 && oldItems.count > 0) saveDir = legacySave;
+        }
+        [fm createDirectoryAtPath:saveDir withIntermediateDirectories:YES attributes:nil error:nil];
+
+        setenv("DM_PROGRAM", [NSString stringWithFormat:@"%d", index].UTF8String, 1);
+        setenv("DM_EMBED_TAG", prog.UTF8String, 1);
+        setenv("DM_APP_DM", dmdir.fileSystemRepresentation, 1);
+        setenv("DM_NVN_SHMAP", [dmdir stringByAppendingPathComponent:@"shader_map.tsv"].fileSystemRepresentation, 1);
+        setenv("DM_ROMFS", romfs.fileSystemRepresentation, 1);
+        setenv("DM_MSL_DIR", msl.fileSystemRepresentation, 1);
+        setenv("DM_SAVE", saveDir.fileSystemRepresentation, 1);
+        setenv("DM_EXEC_OUT", [doc stringByAppendingPathComponent:@"program.bin"].fileSystemRepresentation, 1);
+
+        NSString *aoc = hub_aoc_for_game(tid);
+        if (aoc) {
+            setenv("DM_AOC_DIR", aoc.fileSystemRepresentation, 1);
+            fprintf(stderr, "hub: DLC from %s\n", aoc.fileSystemRepresentation);
+        } else {
+            unsetenv("DM_AOC_DIR");
+        }
+
+        NSString *pso = [[res stringByAppendingPathComponent:@"pso"] stringByAppendingPathComponent:prog];
+        if ([fm fileExistsAtPath:pso]) setenv("DM_PSO_BUNDLE", pso.fileSystemRepresentation, 1);
+        else unsetenv("DM_PSO_BUNDLE");
+
+        fprintf(stderr, "hub: selected program %d (%s)\n  romfs=%s\n  msl=%s\n  save=%s\n",
+                index, title_id, romfs.fileSystemRepresentation, msl.fileSystemRepresentation, saveDir.fileSystemRepresentation);
+        g_argv[0] = strdup("dmhost");
+        g_argv[1] = strdup(dmdir.fileSystemRepresentation);
+        g_argc = 2;
+        dm_host_preload_start(g_argc, g_argv);
+        return true;
+    }
+}
+
 static int boot_env(void) {
     NSFileManager *fm = NSFileManager.defaultManager;
     NSString *doc = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)[0];
     NSString *res = NSBundle.mainBundle.resourcePath;
-    for (NSString *d in @[@"save", @"temp"]) [fm createDirectoryAtPath:[doc stringByAppendingPathComponent:d] withIntermediateDirectories:YES attributes:nil error:nil];
+    for (NSString *d in @[@"save", @"temp", @"games", @"saves"]) [fm createDirectoryAtPath:[doc stringByAppendingPathComponent:d] withIntermediateDirectories:YES attributes:nil error:nil];
     // Keep game files and scratch data out of device backups (Documents is backed up by default; a RomFS placed there is many GB). Saves, logs and the pipeline list stay in the backup
-    for (NSString *d in [@[@"romfs", @"aoc", @"temp"] arrayByAddingObjectsFromArray:[romfs_document_images(doc) valueForKey:@"lastPathComponent"]]) {
+    for (NSString *d in [@[@"romfs", @"aoc", @"temp", @"games"] arrayByAddingObjectsFromArray:[romfs_document_images(doc) valueForKey:@"lastPathComponent"]]) {
         NSURL *u = [NSURL fileURLWithPath:[doc stringByAppendingPathComponent:d]]; NSError *e = nil;
         if ([fm fileExistsAtPath:u.path] && ![u setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:&e]) fprintf(stderr, "boot: %s could not be excluded from backup: %s\n", d.UTF8String, e.localizedDescription.UTF8String);
     }
@@ -174,12 +316,20 @@ static int boot_env(void) {
     NSString *lang = [NSBundle.mainBundle objectForInfoDictionaryKey:@"DMLanguage"];
     if (!getenv("DM_LANG") && [lang isKindOfClass:NSString.class] && lang.length) setenv("DM_LANG", lang.UTF8String, 0);
     fprintf(stderr, "boot: game language %s\n", getenv("DM_LANG") ?: "en-US");
-    NSString *dm = program_env();
-    if (!dm) { romfs_identity_report(doc); fprintf(stderr, "boot: game files not found (Documents/romfs.img, Documents/romfs or <App>/romfs)\n"); return 0; }
-    setenv("DM_SAVE", [doc stringByAppendingPathComponent:@"save"].fileSystemRepresentation, 0);
     setenv("DM_TEMP", [doc stringByAppendingPathComponent:@"temp"].fileSystemRepresentation, 0);
     setenv("DM_GUEST_FILE_DIR", NSTemporaryDirectory().fileSystemRepresentation, 0);   // DM_GUEST_FILE (hle_svc.c) keeps the guest's memory in files there
     setenv("DM_FONT_DIR", [[res stringByAppendingPathComponent:@"dm"] stringByAppendingPathComponent:@"font"].fileSystemRepresentation, 0);   // Shared-font stand-ins (standard.ttf / nintendo_ext.ttf): iOS lacks the macOS font path
+    NSString *catalog = [[res stringByAppendingPathComponent:@"dm"] stringByAppendingPathComponent:@"games_catalog.json"];
+    NSString *pendingProgram = [doc stringByAppendingPathComponent:@"program.bin"];
+    if ([fm fileExistsAtPath:catalog] && ![fm fileExistsAtPath:pendingProgram]) {
+        g_hub_mode = 1;
+        chdir(doc.fileSystemRepresentation);
+        fprintf(stderr, "boot: multi-game hub mode (deferring preload until game selection)\n");
+        return 1;
+    }
+    NSString *dm = program_env();
+    if (!dm) { romfs_identity_report(doc); fprintf(stderr, "boot: game files not found (Documents/romfs.img, Documents/romfs or <App>/romfs)\n"); return 0; }
+    setenv("DM_SAVE", [doc stringByAppendingPathComponent:@"save"].fileSystemRepresentation, 0);
     aoc_locate();   // add-on content: Documents/aoc, else <App>/aoc; an empty Documents/aoc explicitly selects no DLC
     NSString *pso = [res stringByAppendingPathComponent:@"pso"];   // the pipeline archive made offline (build_ipa.sh, dm/gfx/tools/pso_offline.py): the shader pairs' bases, which the device then does not build
     if ([fm fileExistsAtPath:pso]) setenv("DM_PSO_BUNDLE", pso.fileSystemRepresentation, 0);

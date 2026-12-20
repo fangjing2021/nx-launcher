@@ -1,0 +1,105 @@
+name: Build NX Launcher Multi-Game iOS IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build NX Launcher iOS IPA
+    runs-on: macos-26
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Restore Kirby Shaders Cache
+        uses: actions/cache/restore@v4
+        id: cache-kirby
+        with:
+          path: |
+            build/games/01004D300C5AE000/msl_ios
+            build/games/01004D300C5AE000/shcache
+          key: nx-shaders-kirby-${{ hashFiles('build_inputs/kirby_shpkg.tar.gz*', 'dm/games/01004D300C5AE000/shader_*.tsv') }}
+          restore-keys: |
+            nx-shaders-kirby-
+
+      - name: Restore Jamboree Shaders Cache
+        uses: actions/cache/restore@v4
+        id: cache-jamboree
+        with:
+          path: |
+            build/games/0100965017338000/msl_ios
+            build/games/0100965017338000/shcache
+          key: nx-shaders-jamboree-${{ hashFiles('build_inputs/jamboree_shpkg.tar.gz*', 'dm/games/0100965017338000/shader_*.tsv') }}
+          restore-keys: |
+            nx-shaders-jamboree-
+
+      - name: Restore BotW Shaders Cache
+        uses: actions/cache/restore@v4
+        id: cache-botw
+        with:
+          path: |
+            build/games/01007EF00011E000/msl_ios
+            build/games/01007EF00011E000/shcache
+          key: nx-shaders-botw-${{ hashFiles('build_inputs/botw_shpkg.tar.gz*', 'dm/games/01007EF00011E000/shader_*.tsv') }}
+          restore-keys: |
+            nx-shaders-botw-
+
+      - name: Run Launcher Build Script
+        run: |
+          bash scripts/ci_build_launcher.sh
+
+      - name: Save Kirby Shaders Cache
+        uses: actions/cache/save@v4
+        if: always() && steps.cache-kirby.outputs.cache-hit != 'true'
+        with:
+          path: |
+            build/games/01004D300C5AE000/msl_ios
+            build/games/01004D300C5AE000/shcache
+          key: nx-shaders-kirby-${{ hashFiles('build_inputs/kirby_shpkg.tar.gz*', 'dm/games/01004D300C5AE000/shader_*.tsv') }}
+
+      - name: Save Jamboree Shaders Cache
+        uses: actions/cache/save@v4
+        if: always() && steps.cache-jamboree.outputs.cache-hit != 'true'
+        with:
+          path: |
+            build/games/0100965017338000/msl_ios
+            build/games/0100965017338000/shcache
+          key: nx-shaders-jamboree-${{ hashFiles('build_inputs/jamboree_shpkg.tar.gz*', 'dm/games/0100965017338000/shader_*.tsv') }}
+
+      - name: Save BotW Shaders Cache
+        uses: actions/cache/save@v4
+        if: always() && steps.cache-botw.outputs.cache-hit != 'true'
+        with:
+          path: |
+            build/games/01007EF00011E000/msl_ios
+            build/games/01007EF00011E000/shcache
+          key: nx-shaders-botw-${{ hashFiles('build_inputs/botw_shpkg.tar.gz*', 'dm/games/01007EF00011E000/shader_*.tsv') }}
+
+      - name: Upload NXLauncher IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: NXLauncher-ipa
+          path: NXLauncher.ipa
+          if-no-files-found: error
+
+      - name: Upload External Shader Packs
+        uses: actions/upload-artifact@v4
+        with:
+          name: NXLauncher-shader-packs
+          path: build/shader_packs/msl_*.tar.gz
+          if-no-files-found: error
+
+      - name: Upload Build Log on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-failure-log
+          path: build/launcher-work/build/ios/pkg/build.log
+          if-no-files-found: ignore

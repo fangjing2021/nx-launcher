@@ -30,6 +30,12 @@ private func gameMenuItems() -> [UIMenuElement] {
         }
     }
     if !placed { items.insert(UIMenu(options: .displayInline, children: [layout]), at: 0) }
+    if dm_ios_is_hub_mode() {
+        let back = UIAction(title: "Return to Game Hub", image: UIImage(systemName: "square.grid.2x2"), attributes: .destructive) { _ in
+            dm_ios_return_to_hub()
+        }
+        items.append(UIMenu(options: .displayInline, children: [back]))
+    }
     return items
 }
 

@@ -117,7 +117,17 @@ def upscaler_keys(g):
 
 
 def header(g):
-    """game_profile.h of a profile: one profile's constants, or with the key programs (a multi-program application packed as one game: Super Mario 3D All-Stars) a table of its programs' profiles"""
+    """game_profile.h of a profile: one profile's constants, or with the key programs (a multi-program application packed as one game: Super Mario 3D All-Stars) or PROGRAMS_TSV a table of its programs' profiles"""
+    ptsv = os.environ.get('PROGRAMS_TSV', '')
+    if ptsv and os.path.isfile(ptsv):
+        progs = []
+        for ln in open(ptsv):
+            ln = ln.strip()
+            if not ln or ln.startswith('#'): continue
+            cols = ln.split('\t')
+            progs.append((int(cols[0]), load(cols[1])))
+        if len(progs) > 1:
+            return header_multi(progs)
     return header_multi([(0, g)] + [(int(n), load(i)) for n, i in g.pairs('programs')]) if g.get('programs', '') else header_one(g)
 
 
