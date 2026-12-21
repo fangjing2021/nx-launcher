@@ -23,6 +23,16 @@ CUTS = {
     (0x112691c, 'c00000b4', '03000014', 'interval controller always takes the GPU time path (CPU span timing): cbz x0,#0x1126934 → b #0x1126928'),
     (0x1126974, 'c00000b4', '03000014', 'interval controller always takes the GPU time path (takes max(CPU span, GPU time)): cbz x0,#0x112698c → b #0x1126980'),
   ],
+  # The Legend of Zelda: Breath of the Wild 1.8.2 (v1048576) main: identical sead::GameFrameworkNx interval controller at delta -0x113d90 from 1.9.0
+  'de0b6ac4efc1dda7f80f6d7598ec7a7d': [
+    (0x101297c, '6041201e', '4041201e', 'lower bound of the candidate interval: fmov s0,s11 (2.0) → fmov s0,s10 (1.0)'),
+    (0x1012980, '7f0b0071', '7f070071', 'lower bound of the candidate interval: cmp w27,#2 → cmp w27,#1'),
+    (0x10128cc, '78008052', '58008052', 'step-down target recorded when stepping up, max(candidate, w24) − 1: mov w24,#3 → mov w24,#2'),
+    (0x10129b8, '1f0d0071', '1f090071', 'step-down target recorded when stepping up: cmp w8,#3 → cmp w8,#2'),
+    (0x1012a04, '3f0d0071', '3f090071', 'stepping down stops at < 3 → at < 2: cmp w9,#3 → cmp w9,#2'),
+    (0x1012b8c, 'c00000b4', '03000014', 'interval controller always takes the GPU time path (CPU span timing): cbz x0,#0x1012ba4 → b #0x1012b98'),
+    (0x1012be4, 'c00000b4', '03000014', 'interval controller always takes the GPU time path (takes max(CPU span, GPU time)): cbz x0,#0x1012bfc → b #0x1012bf0'),
+  ],
 }
 
 # Breath of the Wild: the framework's interval controller (the 60 fps cuts above) hands its interval to setWaitVsyncInterval (main+0x11269b8), which the main loop calls once a frame
@@ -472,7 +482,78 @@ def frame_step(ctx):
     fs_put(0xf75ba4, [B(0xf75ba4, start) | 0x80000000], 'screen copy into a 16:9 picture (camera photo): the screen\'s middle 16:9 band, not the whole taller screen squashed into it')
 
 
-FRAME_STEP = {'cd57b23fa4bbad65803d9788c01821ee': frame_step}
+def frame_step_182(ctx):
+    here, emit, fs_site, fs_put, FS_STATE_OFF = ctx.here, ctx.emit, ctx.site, ctx.put, ctx.state
+    fs_site(0x1012c28, 'fd7bbea9'); fs_site(0x1409230, 'fd7bbea9')
+    start = here(); emit(ADRP(16, here(), FS_STATE_OFF))
+    for w in (0xb9400211,   # ldr w17,[x16]          target fps (0 = off)
+              0x34000191):  # cbz w17,orig (+12)
+        emit(w)
+    emit(ADRP(17, here(), 0x1d32010)); emit(LDRX(17, 17, 0x010 // 8))   # the VFR singleton (1.8.2)
+    for w in (0xb4000131,   # cbz x17,orig (+9)
+              0x3940a631,   # ldrb w17,[x17,#0x29]   the VFR's override
+              0x350000f1,   # cbnz w17,orig (+7)     the framework keeps the game's interval
+              0xb9402211,   # ldr w17,[x16,#0x20]    step in vsyncs
+              0x340000b1,   # cbz w17,orig (+5)      not decided yet
+              0x2a1103e1,   # mov w1,w17
+              0xf9401a11,   # ldr x17,[x16,#0x30]
+              0x8b214231,   # add x17,x17,w1,uxtw
+              0xf9001a11,   # str x17,[x16,#0x30]    vsyncs stepped
+              0xa9be7bfd):  # orig: stp x29,x30,[sp,#-0x20]!
+        emit(w)
+    emit(B(here(), 0x1012c2c))
+    fs_put(0x1012c28, [B(0x1012c28, start)], 'setWaitVsyncInterval (1.8.2): the host\'s step unless the VFR override is set')
+    start = here(); emit(ADRP(16, here(), FS_STATE_OFF))
+    for w in (0xb9400211,   # ldr w17,[x16]          target fps (0 = off)
+              0x340000b1,   # cbz w17,orig (+5)
+              0x3940a411,   # ldrb w17,[x0,#0x29]    the VFR's override
+              0x34000051,   # cbz w17,pub (+2)       none: 0
+              0xb9402c11,   # ldr w17,[x0,#0x2c]
+              0xb9002611,   # pub: str w17,[x16,#0x24]  the game's own step
+              0xa9be7bfd):  # orig: stp x29,x30,[sp,#-0x20]!
+        emit(w)
+    emit(B(here(), 0x1409234))
+    fs_put(0x1409230, [B(0x1409230, start)], 'VFR::updateInterval (1.8.2): its own override published for the host')
+    # Held buttons menu repeat fix (sead::ControllerBase::updateDerivativeParams_)
+    fs_site(0xd9d930, '080145f9'); fs_site(0xd9d938, '080140bd')
+    start = here(); emit(0xbd400108)   # ldr s8,[x8]
+    emit(ADRP(8, here(), 0x1d32010)); emit(LDRX(8, 8, 0x010 // 8))
+    for w in (0xb40000a8,   # cbz x8,back (+5)
+              0xbd403d00,   # ldr s0,[x8,#0x3c]      its ratio
+              0x1e202008,   # fcmp s0,#0.0
+              0x5400004d,   # b.le back (+2)
+              0x1e204008):  # fmov s8,s0
+        emit(w)
+    emit(B(here(), 0xd9d93c))
+    fs_put(0xd9d938, [B(0xd9d938, start)], 'held-button counts step by the VFR ratio (1.8.2)')
+    # Render scale (DM_RENDER_SCALE)
+    fs_site(0x1152af0, '88ae40f9'); fs_site(0x1152adc, struct.pack('<I', B(0x1152adc, 0x1152bc0)).hex())
+    apply = here(); emit(ADRP(8, here(), FS_STATE_OFF))
+    for w in (0xbd401100,   # ldr s0,[x8,#0x10]      render scale
+              0x1e202008,   # fcmp s0,#0.0
+              0x540000ad,   # b.le orig (+5)
+              0x1e2e1001,   # fmov s1,#1.0
+              0x1e212000,   # fcmp s0,s1
+              0x54000040,   # b.eq orig (+2)
+              0x1e204008,   # fmov s8,s0
+              0xf940ae88):  # orig: ldr x8,[x20,#0x158]
+        emit(w)
+    emit(B(here(), 0x1152af4))
+    fs_put(0x1152af0, [B(0x1152af0, apply)], '3D view scale = the host render scale (1.8.2)'); ctx.render_scale = 1
+    start = here(); emit(ADRP(8, here(), FS_STATE_OFF))
+    for w in (0xb9401108,   # ldr w8,[x8,#0x10]
+              0x34000088,   # cbz w8,skip (+4)
+              0x52091908,   # eor w8,w8,#0x3f800000
+              0x34000048):  # cbz w8,skip (+2)
+        emit(w)
+    emit(B(here(), 0x1152af0)); emit(B(here(), 0x1152bc0))
+    fs_put(0x1152adc, [B(0x1152adc, start)], 'scale apply block taken every frame when the host render scale is not 1.0 (1.8.2)')
+
+
+FRAME_STEP = {
+    'cd57b23fa4bbad65803d9788c01821ee': frame_step,
+    'de0b6ac4efc1dda7f80f6d7598ec7a7d': frame_step_182,
+}
 
 # How general each patch is and could be (dm/tools/docs_patches.py "Binding", listed in docs/agents/game-patches.md): what, its binding now, the loosest it could have (goal),
 # purpose, why; blocked or kept: why the gap stays open (cannot close yet, or left open on purpose); checked: what was checked on game files (else a judgement)

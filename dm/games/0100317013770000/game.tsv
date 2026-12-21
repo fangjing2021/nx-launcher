@@ -12,8 +12,9 @@ app_category	public.app-category.games
 
 # ---- Versions ----
 build	v393216	1.6.2225577	main=5b76a43b231e0640521ac66203f7c178	sdk=43211771ed39e7fcef03d88e27091831
-package	v393216
-shader_versions	v393216
+build	v393216_cn	1.6.2225577	main=2545826ca04fc82c8cc6cc426281edf3	sdk=43211771ed39e7fcef03d88e27091831
+package	v393216_cn
+shader_versions	v393216_cn
 
 # ---- Files ----
 # every module main imports from

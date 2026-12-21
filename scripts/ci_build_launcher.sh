@@ -77,7 +77,7 @@ unpack_tar() {
   fi
 }
 
-echo "=== 4. Unpack Preprocessed Assets for All 3 Games ==="
+echo "=== 4. Unpack Preprocessed Assets for All 5 Games ==="
 # Program 0: Kirby and the Forgotten Land (01004D300C5AE000)
 G0="build/games/01004D300C5AE000"
 mkdir -p "$G0/romfs/mov/EventMovie"
@@ -105,6 +105,24 @@ touch "$G2/romfs/Pack/Bootup_Graphics.pack"
 cp build_inputs/botw_control.nacp "$G2/control.nacp"
 cp build_inputs/botw_icon.jpg "$G2/icon.jpg"
 
+# Program 3: Super Mario Odyssey (0100000000010000)
+G3="build/games/0100000000010000"
+mkdir -p "$G3/romfs/SoundData"
+unpack_tar build_inputs/odyssey_patched.tar.gz "$G3/patched"
+unpack_tar build_inputs/odyssey_shpkg.tar.gz "$G3/shpkg"
+touch "$G3/romfs/SoundData/SeResourceStd2nd.aras"
+cp build_inputs/odyssey_control.nacp "$G3/control.nacp"
+cp build_inputs/odyssey_icon.jpg "$G3/icon.jpg"
+
+# Program 4: Mario + Rabbids Sparks of Hope (0100317013770000)
+G4="build/games/0100317013770000"
+mkdir -p "$G4/romfs/moria/sdf/nx/data"
+unpack_tar build_inputs/rabbids_patched.tar.gz "$G4/patched"
+unpack_tar build_inputs/rabbids_shpkg.tar.gz "$G4/shpkg"
+touch "$G4/romfs/moria/sdf/nx/data/sdf_A_0000.sdfdata"
+cp build_inputs/rabbids_control.nacp "$G4/control.nacp"
+cp build_inputs/rabbids_icon.jpg "$G4/icon.jpg"
+
 echo "=== 5. Update Tool Lock & Shader Chain Header ==="
 python3 dm/gfx/tools/tool_lock.py --update-lock
 python3 dm/gfx/tools/dmsh_chain.py --header
@@ -114,7 +132,7 @@ echo "Shader chain: $CHAIN"
 echo "=== 6. Compile iOS Metal Shaders (dmsh_build.py) ==="
 export DMSH_TARGETS="ios"
 export J="4"
-for TID in 01004D300C5AE000 0100965017338000 01007EF00011E000; do
+for TID in 01004D300C5AE000 0100965017338000 01007EF00011E000 0100000000010000 0100317013770000; do
   echo "--- Building iOS shaders for $TID ---"
   mkdir -p "build/games/$TID/msl_ios" "build/games/$TID/shcache"
   DM_GAME="$TID" IOSOUT="build/games/$TID/msl_ios" \
@@ -123,7 +141,7 @@ done
 
 echo "=== 7. Export External Shader Packs for iPad Documents/games/<TitleID>/msl/ ==="
 mkdir -p build/shader_packs
-for TID in 01004D300C5AE000 0100965017338000 01007EF00011E000; do
+for TID in 01004D300C5AE000 0100965017338000 01007EF00011E000 0100000000010000 0100317013770000; do
   MSL_DIR="build/games/$TID/msl_ios"
   if [ -f "$MSL_DIR/b-$CHAIN.img" ]; then
     tar -czf "build/shader_packs/msl_${TID}.tar.gz" -C "$MSL_DIR" "b-$CHAIN.img"
@@ -139,6 +157,8 @@ cat > build/programs.tsv <<EOF
 0	01004D300C5AE000	$PWD/$G0/patched	$PWD/$G0/romfs	$PWD/$G0/msl_ios	nvn
 1	0100965017338000	$PWD/$G1/patched	$PWD/$G1/romfs	$PWD/$G1/msl_ios	nvn
 2	01007EF00011E000	$PWD/$G2/patched	$PWD/$G2/romfs	$PWD/$G2/msl_ios	nvn
+3	0100000000010000	$PWD/$G3/patched	$PWD/$G3/romfs	$PWD/$G3/msl_ios	nvn
+4	0100317013770000	$PWD/$G4/patched	$PWD/$G4/romfs	$PWD/$G4/msl_ios	nvn
 EOF
 
 cat > build/games_catalog.json <<EOF
@@ -170,6 +190,24 @@ cat > build/games_catalog.json <<EOF
       "romfs_marker": "Pack/Bootup_Graphics.pack",
       "shader_chain": "$CHAIN",
       "has_dlc": true
+    },
+    {
+      "index": 3,
+      "title_id": "0100000000010000",
+      "name": "Super Mario Odyssey",
+      "version": "1.4.1",
+      "romfs_marker": "SoundData/SeResourceStd2nd.aras",
+      "shader_chain": "$CHAIN",
+      "has_dlc": false
+    },
+    {
+      "index": 4,
+      "title_id": "0100317013770000",
+      "name": "Mario + Rabbids Sparks of Hope",
+      "version": "1.6.2225577",
+      "romfs_marker": "moria/sdf/nx/data/sdf_A_0000.sdfdata",
+      "shader_chain": "$CHAIN",
+      "has_dlc": true
     }
   ]
 }
@@ -188,7 +226,7 @@ export DM_COPY_SHADERS="NO"
 export DM_PSO_GPUS="none"
 export DM_SHOW_FPS="1"
 export DM_DISPLAY_NAME="NX Launcher"
-export DM_APP_VERSION="1.0.2"
+export DM_APP_VERSION="1.0.3"
 export DM_BUNDLE_ID="org.nxnative.launcher"
 export DM_ICON="$PWD/build_inputs/launcher_icon.png"
 export CONTROL="$PWD/build_inputs/control.nacp"

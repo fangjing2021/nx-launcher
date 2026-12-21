@@ -1,5 +1,5 @@
 # kind: evidence  Super Mario Odyssey shaders (BNSH / BAHS in RomFS + main) → control section + code area keys (dm/gfx/tools/shader_split.py)
-# column 5 records where each key first appears; this game has no PC version to pair with
+# column 5 records where each key first appears; no PC shader pairing supplied
 package	index	stage	dm_ctl_sha16	source
 vs_effectdata.bin	0	vertex	a642aa40fae8d788	/EffectData/EffectPtcl.szs/EffectData.ptcl#BNSH@0x5a25000#var0
 ps_effectdata.bin	0	pixel	d6b62ace85194ee8	/EffectData/EffectPtcl.szs/EffectData.ptcl#BNSH@0x5a25000#var0
