@@ -574,21 +574,13 @@ private struct MultiGameHubView: View {
                 .padding(.horizontal, isCompact ? 18 : 28)
                 .frame(height: 44)
                 .background(
-                    Group {
-                        if ready {
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.95), Color.white.opacity(0.82)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        } else {
-                            LinearGradient(
-                                colors: [Color.orange.opacity(0.85), Color.orange.opacity(0.68)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        }
-                    },
+                    LinearGradient(
+                        colors: ready
+                            ? [Color.white.opacity(0.95), Color.white.opacity(0.82)]
+                            : [Color.orange.opacity(0.85), Color.orange.opacity(0.68)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
                     in: RoundedRectangle(cornerRadius: 15, style: .continuous)
                 )
                 .overlay(
