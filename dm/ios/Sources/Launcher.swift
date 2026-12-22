@@ -224,6 +224,14 @@ private final class HubViewModel: ObservableObject {
     }
 
     func icon(for game: GameCatalogEntry) -> UIImage? {
+        // Optional user-supplied custom HD poster in Documents/games/<TitleID>/poster.{jpg,png}
+        if let doc = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+            let gdir = doc.appendingPathComponent("games").appendingPathComponent(game.title_id)
+            for name in ["poster.jpg", "poster.png", "cover.jpg", "cover.png"] {
+                let p = gdir.appendingPathComponent(name).path
+                if let img = UIImage(contentsOfFile: p) { return img }
+            }
+        }
         if let url = Bundle.main.resourceURL?
             .appendingPathComponent("dm")
             .appendingPathComponent("p\(game.index)")
@@ -233,114 +241,185 @@ private final class HubViewModel: ObservableObject {
         }
         return nil
     }
+
+    func select(_ index: Int) {
+        guard selectedIndex != index else { return }
+        selectedIndex = index
+        UserDefaults.standard.set(index, forKey: "hub.lastGameIndex")
+    }
+}
+
+private func hubAppIcon() -> UIImage? {
+    if let i = UIImage(named: "AppIcon") { return i }
+    guard let icons = info("CFBundleIcons") as? [String: Any],
+          let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
+          let files = primary["CFBundleIconFiles"] as? [String],
+          let last = files.last else { return nil }
+    return UIImage(named: last)
+}
+
+private struct GlassRimModifier: ViewModifier {
+    let cornerRadius: CGFloat
+    let highlight: Double
+    func body(content: Content) -> some View {
+        content
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(highlight),
+                                Color.white.opacity(highlight * 0.25),
+                                Color.white.opacity(highlight * 0.5)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1
+                    )
+            )
+    }
+}
+
+private extension View {
+    func liquidGlass(cornerRadius: CGFloat, highlight: Double = 0.30) -> some View {
+        modifier(GlassRimModifier(cornerRadius: cornerRadius, highlight: highlight))
+    }
 }
 
 private struct MultiGameHubView: View {
     @StateObject var hub: HubViewModel
     let launch: (GameCatalogEntry, LauncherModel) -> Void
     @State private var memory = os_proc_available_memory()
+    @State private var scrolledIndex: Int?
+    @State private var showSettings = false
+
+    private var activeGame: GameCatalogEntry? { hub.selectedGame }
 
     var body: some View {
-        GeometryReader { geometry in
-            HStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack {
-                        Text("NX Launcher")
-                            .font(.title2.weight(.bold))
-                        Spacer()
-                        Button {
-                            hub.refreshStatuses()
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.body.weight(.semibold))
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("Refresh game status")
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 18)
-                    .padding(.bottom, 10)
+        GeometryReader { geo in
+            let isCompact = geo.size.width < 700
+            let cardH = min(geo.size.height * (isCompact ? 0.44 : 0.54), 380)
+            let cardW = cardH * 0.86
+            let sideInset = max(24, (geo.size.width - cardW) / 2)
 
-                    ScrollView {
-                        LazyVStack(spacing: 10) {
+            ZStack {
+                // Deep obsidian base + dynamic ambient blurred glow tinted by the focused game's artwork
+                Color(red: 0.04, green: 0.05, blue: 0.07)
+                    .ignoresSafeArea()
+
+                if let game = activeGame, let art = hub.icon(for: game) {
+                    Image(uiImage: art)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: geo.size.width * 1.2, height: geo.size.height * 1.2)
+                        .blur(radius: 90)
+                        .saturation(1.25)
+                        .opacity(0.38)
+                        .ignoresSafeArea()
+                        .id(game.index)
+                        .transition(.opacity)
+                        .animation(.easeInOut(duration: 0.45), value: hub.selectedIndex)
+                }
+
+                RadialGradient(
+                    colors: [Color.clear, Color.black.opacity(0.62)],
+                    center: .center,
+                    startRadius: min(geo.size.width, geo.size.height) * 0.18,
+                    endRadius: max(geo.size.width, geo.size.height) * 0.72
+                )
+                .ignoresSafeArea()
+
+                VStack(spacing: 0) {
+                    // 1. Top Floating Liquid Glass Navigation Bar
+                    topGlassBar(isCompact: isCompact)
+                        .padding(.horizontal, isCompact ? 16 : 32)
+                        .padding(.top, isCompact ? 10 : 18)
+
+                    Spacer(minLength: 10)
+
+                    // 2. Horizontal Swipeable Poster Wall Carousel
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(spacing: isCompact ? 18 : 28) {
                             ForEach(hub.games) { game in
-                                let st = hub.statuses[game.index] ?? 0
-                                let ready = (st & 1) != 0
-                                let selected = hub.selectedIndex == game.index
-                                Button {
-                                    hub.selectedIndex = game.index
-                                    UserDefaults.standard.set(game.index, forKey: "hub.lastGameIndex")
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        if let img = hub.icon(for: game) {
-                                            Image(uiImage: img)
-                                                .resizable()
-                                                .aspectRatio(contentMode: .fill)
-                                                .frame(width: 56, height: 56)
-                                                .clipShape(RoundedRectangle(cornerRadius: 12))
-                                        } else {
-                                            RoundedRectangle(cornerRadius: 12)
-                                                .fill(Color.white.opacity(0.12))
-                                                .frame(width: 56, height: 56)
-                                                .overlay(Image(systemName: "gamecontroller.fill").foregroundStyle(.secondary))
-                                        }
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Text(game.name)
-                                                .font(.headline)
-                                                .foregroundStyle(.primary)
-                                                .lineLimit(2)
-                                                .multilineTextAlignment(.leading)
-                                            HStack(spacing: 6) {
-                                                Text("v\(game.version)")
-                                                    .font(.caption)
-                                                    .foregroundStyle(.secondary)
-                                                Circle()
-                                                    .fill(ready ? Color.green : Color.orange)
-                                                    .frame(width: 7, height: 7)
-                                                Text(ready ? "Ready" : "Files needed")
-                                                    .font(.caption.weight(.medium))
-                                                    .foregroundStyle(ready ? .green : .orange)
-                                            }
-                                        }
-                                        Spacer(minLength: 0)
+                                let isFocused = hub.selectedIndex == game.index
+                                let status = hub.statuses[game.index] ?? 0
+                                PosterCardView(
+                                    game: game,
+                                    art: hub.icon(for: game),
+                                    status: status,
+                                    isFocused: isFocused,
+                                    width: cardW,
+                                    height: cardH
+                                )
+                                .id(game.index)
+                                .onTapGesture {
+                                    withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
+                                        scrolledIndex = game.index
+                                        hub.select(game.index)
                                     }
-                                    .padding(10)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 14)
-                                            .fill(selected ? Color.accentColor.opacity(0.24) : Color.white.opacity(0.06))
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 14)
-                                            .stroke(selected ? Color.accentColor : Color.clear, lineWidth: 1.5)
-                                    )
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 16)
+                        .scrollTargetLayout()
+                        .padding(.vertical, 24)
                     }
-                }
-                .frame(width: max(260, geometry.size.width * 0.34), height: geometry.size.height)
-                .background(Color(UIColor.secondarySystemBackground).opacity(0.45))
+                    .contentMargins(.horizontal, sideInset, for: .scrollContent)
+                    .scrollTargetBehavior(.viewAligned)
+                    .scrollPosition(id: $scrolledIndex)
+                    .frame(height: cardH + 48)
+                    .onAppear {
+                        scrolledIndex = hub.selectedIndex
+                    }
+                    .onChange(of: scrolledIndex) { _, newVal in
+                        if let idx = newVal {
+                            withAnimation(.easeInOut(duration: 0.25)) {
+                                hub.select(idx)
+                            }
+                        }
+                    }
 
-                Divider()
+                    // Page indicator dots
+                    HStack(spacing: 8) {
+                        ForEach(hub.games) { game in
+                            let active = hub.selectedIndex == game.index
+                            Capsule()
+                                .fill(active ? Color.white : Color.white.opacity(0.28))
+                                .frame(width: active ? 22 : 7, height: 7)
+                                .animation(.spring(response: 0.3, dampingFraction: 0.8), value: hub.selectedIndex)
+                                .onTapGesture {
+                                    withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
+                                        scrolledIndex = game.index
+                                        hub.select(game.index)
+                                    }
+                                }
+                        }
+                    }
+                    .padding(.top, 2)
 
-                if let game = hub.selectedGame {
-                    HubGameDetailPane(
-                        game: game,
-                        icon: hub.icon(for: game),
-                        status: hub.statuses[game.index] ?? 0,
-                        m: hub.model(for: game),
-                        memory: memory,
-                        onPlay: { launch(game, hub.model(for: game)) }
-                    )
-                    .id(game.index)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Spacer(minLength: 10)
+
+                    // 3. Bottom Floating Liquid Glass Detail Dock
+                    if let game = activeGame {
+                        bottomDetailDock(game: game, status: hub.statuses[game.index] ?? 0, isCompact: isCompact)
+                            .padding(.horizontal, isCompact ? 16 : 32)
+                            .padding(.bottom, isCompact ? 14 : 22)
+                    }
                 }
             }
         }
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $showSettings) {
+            if let game = activeGame {
+                HubGameSettingsSheet(
+                    game: game,
+                    icon: hub.icon(for: game),
+                    status: hub.statuses[game.index] ?? 0,
+                    m: hub.model(for: game)
+                )
+            }
+        }
         .task {
             while !Task.isCancelled {
                 memory = os_proc_available_memory()
@@ -348,110 +427,365 @@ private struct MultiGameHubView: View {
             }
         }
     }
+
+    @ViewBuilder
+    private func topGlassBar(isCompact: Bool) -> some View {
+        HStack(spacing: 12) {
+            if let appImg = hubAppIcon() {
+                Image(uiImage: appImg)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: 34, height: 34)
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .stroke(Color.white.opacity(0.25), lineWidth: 0.75)
+                    )
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text("NX Launcher")
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(.white)
+                if !isCompact {
+                    Text("NINTENDO SWITCH HUB")
+                        .font(.system(size: 9, weight: .semibold))
+                        .tracking(1.4)
+                        .foregroundStyle(.white.opacity(0.52))
+                }
+            }
+
+            Spacer()
+
+            Button {
+                hub.refreshStatuses()
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .frame(width: 34, height: 34)
+                    .background(Color.white.opacity(0.10), in: Circle())
+                    .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 0.75))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Refresh")
+
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(Color.green)
+                    .frame(width: 7, height: 7)
+                    .shadow(color: .green.opacity(0.7), radius: 4)
+                Text("\(ByteCountFormatter.string(fromByteCount: Int64(memory), countStyle: .memory)) Free")
+                    .font(.caption.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.88))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(Color.white.opacity(0.10), in: Capsule())
+            .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.75))
+
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .frame(width: 34, height: 34)
+                    .background(Color.white.opacity(0.10), in: Circle())
+                    .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 0.75))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Settings")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .liquidGlass(cornerRadius: 24, highlight: 0.28)
+        .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
+    }
+
+    @ViewBuilder
+    private func bottomDetailDock(game: GameCatalogEntry, status: Int32, isCompact: Bool) -> some View {
+        let hasRomFS = (status & 1) != 0
+        let hasShaders = (status & 2) != 0
+        let hasDLC = (status & 4) != 0
+        let ready = hasRomFS
+
+        HStack(spacing: isCompact ? 10 : 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(game.name)
+                    .font(isCompact ? .headline.weight(.bold) : .title3.weight(.bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text("v\(game.version)")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.65))
+                    Text("•")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.4))
+                    Text(ready ? "Ready to Play" : "Files Needed")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(ready ? Color.green.opacity(0.95) : Color.orange)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            if !isCompact {
+                HStack(spacing: 7) {
+                    dockPill("RomFS", ok: hasRomFS)
+                    dockPill("Shaders", ok: hasShaders)
+                    if (game.has_dlc ?? false) || hasDLC {
+                        dockPill("DLC", ok: hasDLC)
+                    }
+                }
+            }
+
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(Color.white.opacity(0.24), lineWidth: 0.8)
+                    )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Game Settings")
+
+            Button {
+                if ready {
+                    launch(game, hub.model(for: game))
+                } else {
+                    showSettings = true
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: ready ? "play.fill" : "folder.badge.plus")
+                        .font(.system(size: 14, weight: .bold))
+                    Text(ready ? "Play" : "Setup")
+                        .font(.headline.weight(.semibold))
+                }
+                .foregroundStyle(ready ? Color.black.opacity(0.90) : Color.white)
+                .padding(.horizontal, isCompact ? 18 : 28)
+                .frame(height: 44)
+                .background(
+                    Group {
+                        if ready {
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.95), Color.white.opacity(0.82)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        } else {
+                            LinearGradient(
+                                colors: [Color.orange.opacity(0.85), Color.orange.opacity(0.68)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        }
+                    },
+                    in: RoundedRectangle(cornerRadius: 15, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .stroke(Color.white.opacity(0.45), lineWidth: 1)
+                )
+                .shadow(color: (ready ? Color.white : Color.orange).opacity(0.25), radius: 10, y: 2)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, isCompact ? 14 : 20)
+        .padding(.vertical, 13)
+        .liquidGlass(cornerRadius: 24, highlight: 0.30)
+        .shadow(color: .black.opacity(0.45), radius: 22, y: 10)
+    }
+
+    private func dockPill(_ label: String, ok: Bool) -> some View {
+        Text(label)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(ok ? Color.green.opacity(0.95) : Color.orange)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background((ok ? Color.green : Color.orange).opacity(0.14), in: Capsule())
+            .overlay(Capsule().stroke((ok ? Color.green : Color.orange).opacity(0.45), lineWidth: 0.8))
+    }
 }
 
-private struct HubGameDetailPane: View {
+private struct PosterCardView: View {
+    let game: GameCatalogEntry
+    let art: UIImage?
+    let status: Int32
+    let isFocused: Bool
+    let width: CGFloat
+    let height: CGFloat
+
+    private var ready: Bool { (status & 1) != 0 }
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            if let art {
+                Image(uiImage: art)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: width, height: height)
+                    .clipped()
+            } else {
+                LinearGradient(
+                    colors: [Color.white.opacity(0.14), Color.white.opacity(0.04)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .frame(width: width, height: height)
+                .overlay(
+                    Image(systemName: "gamecontroller.fill")
+                        .font(.system(size: 46))
+                        .foregroundStyle(.white.opacity(0.35))
+                )
+            }
+
+            // Subtle bottom sheen for legibility
+            LinearGradient(
+                colors: [Color.clear, Color.black.opacity(0.55)],
+                startPoint: .center,
+                endPoint: .bottom
+            )
+            .frame(height: height * 0.42)
+
+            if !ready {
+                HStack(spacing: 5) {
+                    Circle().fill(Color.orange).frame(width: 6, height: 6)
+                    Text("Files needed")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(.ultraThinMaterial, in: Capsule())
+                .padding(12)
+            }
+        }
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: isFocused
+                            ? [Color.white.opacity(0.68), Color.white.opacity(0.18), Color.white.opacity(0.45)]
+                            : [Color.white.opacity(0.20), Color.white.opacity(0.05)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: isFocused ? 2.0 : 1.0
+                )
+        )
+        .shadow(
+            color: Color.black.opacity(isFocused ? 0.65 : 0.35),
+            radius: isFocused ? 26 : 10,
+            y: isFocused ? 14 : 6
+        )
+        .scaleEffect(isFocused ? 1.04 : 0.90)
+        .opacity(isFocused ? 1.0 : 0.65)
+        .animation(.spring(response: 0.36, dampingFraction: 0.82), value: isFocused)
+    }
+}
+
+private struct HubGameSettingsSheet: View {
     let game: GameCatalogEntry
     let icon: UIImage?
     let status: Int32
     @ObservedObject var m: LauncherModel
-    let memory: Int
-    let onPlay: () -> Void
+    @Environment(\.dismiss) private var dismiss
 
     private var hasRomFS: Bool { (status & 1) != 0 }
     private var hasShaders: Bool { (status & 2) != 0 }
     private var hasDLC: Bool { (status & 4) != 0 }
 
     var body: some View {
-        List {
-            Section {
-                HStack(spacing: 16) {
-                    if let icon {
-                        Image(uiImage: icon)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: 84, height: 84)
-                            .clipShape(RoundedRectangle(cornerRadius: 18))
-                    }
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(game.name)
-                            .font(.title2.weight(.bold))
-                        Text("Title ID: \(game.title_id)  •  v\(game.version)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        HStack(spacing: 8) {
-                            statusBadge("RomFS", ok: hasRomFS)
-                            statusBadge("Shaders", ok: hasShaders)
-                            if (game.has_dlc ?? false) || hasDLC {
-                                statusBadge("DLC", ok: hasDLC)
+        NavigationStack {
+            List {
+                Section {
+                    HStack(spacing: 14) {
+                        if let icon {
+                            Image(uiImage: icon)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(width: 64, height: 64)
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(game.name).font(.headline)
+                            Text("Title ID: \(game.title_id)  •  v\(game.version)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            HStack(spacing: 6) {
+                                sheetBadge("RomFS", ok: hasRomFS)
+                                sheetBadge("Shaders", ok: hasShaders)
+                                if (game.has_dlc ?? false) || hasDLC {
+                                    sheetBadge("DLC", ok: hasDLC)
+                                }
                             }
                         }
                     }
-                    Spacer()
-                    Button(action: onPlay) {
-                        Text("Play")
-                            .font(.title3.weight(.semibold))
-                            .frame(minWidth: 100)
-                    }
-                    .controlSize(.large)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!hasRomFS)
-                }
-                .padding(.vertical, 6)
-
-                if !hasRomFS || !hasShaders {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Place game files in the Files app under:")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.orange)
-                        Text("On My iPad / NX Launcher / games / \(game.title_id) /")
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                        if !hasRomFS {
-                            Text("• Missing RomFS.img")
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                        }
-                        if !hasShaders {
-                            Text("• Missing msl/b-\(game.shader_chain).img")
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                        }
-                    }
                     .padding(.vertical, 4)
-                }
-            }
 
-            ForEach(m.sections, id: \.self) { section in
-                let rows = m.rows(in: section)
-                if !rows.isEmpty {
-                    Section(section) {
-                        ForEach(rows) { SettingRow(s: $0, m: m) }
+                    if !hasRomFS || !hasShaders {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Place game files in the Files app under:")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.orange)
+                            Text("On My iPad / NX Launcher / games / \(game.title_id) /")
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                            if !hasRomFS {
+                                Text("• Missing RomFS.img")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            }
+                            if !hasShaders {
+                                Text("• Missing msl/b-\(game.shader_chain).img")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            }
+                        }
+                        .padding(.vertical, 4)
                     }
                 }
+
+                ForEach(m.sections, id: \.self) { section in
+                    let rows = m.rows(in: section)
+                    if !rows.isEmpty {
+                        Section(section) {
+                            ForEach(rows) { SettingRow(s: $0, m: m) }
+                        }
+                    }
+                }
+                Section {
+                    Button("Reset to tested defaults") { m.reset() }
+                        .disabled(!m.changed)
+                } footer: {
+                    Text("Resets settings for \(game.name) only.")
+                }
+                CloudSavesSection()
             }
-            Section {
-                Button("Reset to tested defaults") { m.reset() }
-                    .disabled(!m.changed)
-            } footer: {
-                Text("Resets settings for \(game.name) only.")
-            }
-            CloudSavesSection()
-            Section {
-                HStack {
-                    Text("Memory available")
-                    Spacer()
-                    Text(ByteCountFormatter.string(fromByteCount: Int64(memory), countStyle: .memory))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
+            .listStyle(.insetGrouped)
+            .navigationTitle("Game Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
                 }
             }
         }
-        .listStyle(.insetGrouped)
-        .contentMargins(.horizontal, 12, for: .scrollContent)
+        .preferredColorScheme(.dark)
     }
 
-    private func statusBadge(_ label: String, ok: Bool) -> some View {
+    private func sheetBadge(_ label: String, ok: Bool) -> some View {
         HStack(spacing: 4) {
             Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                 .font(.caption2)
