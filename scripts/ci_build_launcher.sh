@@ -123,6 +123,15 @@ touch "$G4/romfs/moria/sdf/nx/data/sdf_A_0000.sdfdata"
 cp build_inputs/rabbids_control.nacp "$G4/control.nacp"
 cp build_inputs/rabbids_icon.jpg "$G4/icon.jpg"
 
+# Program 5: Mario Kart 8 Deluxe (0100152000022000)
+G5="build/games/0100152000022000"
+mkdir -p "$G5/romfs/UI/cmn/movie"
+unpack_tar build_inputs/mk8d_patched.tar.gz "$G5/patched"
+unpack_tar build_inputs/mk8d_shpkg.tar.gz "$G5/shpkg"
+touch "$G5/romfs/UI/cmn/movie/StaffCredits.mp4"
+cp build_inputs/mk8d_control.nacp "$G5/control.nacp"
+cp build_inputs/mk8d_icon.jpg "$G5/icon.jpg"
+
 echo "=== 5. Update Tool Lock & Shader Chain Header ==="
 python3 dm/gfx/tools/tool_lock.py --update-lock
 python3 dm/gfx/tools/dmsh_chain.py --header
@@ -132,16 +141,16 @@ echo "Shader chain: $CHAIN"
 echo "=== 6. Compile iOS Metal Shaders (dmsh_build.py) ==="
 export DMSH_TARGETS="ios"
 export J="4"
-for TID in 01004D300C5AE000 0100965017338000 01007EF00011E000 0100000000010000 0100317013770000; do
+for TID in 01004D300C5AE000 0100965017338000 01007EF00011E000 0100000000010000 0100317013770000 0100152000022000; do
   echo "--- Building iOS shaders for $TID ---"
   mkdir -p "build/games/$TID/msl_ios" "build/games/$TID/shcache"
   DM_GAME="$TID" IOSOUT="build/games/$TID/msl_ios" \
     python3 dm/gfx/tools/dmsh_build.py "build/games/$TID/shpkg" "build/games/$TID/shcache"
 done
 
-echo "=== 7. Export External Shader Packs for iPad Documents/games/<TitleID>/msl/ ==="
+echo "=== 7. Export External Shader Pack for MK8D (0100152000022000) ==="
 mkdir -p build/shader_packs
-for TID in 01004D300C5AE000 0100965017338000 01007EF00011E000 0100000000010000 0100317013770000; do
+for TID in 0100152000022000; do
   MSL_DIR="build/games/$TID/msl_ios"
   if [ -f "$MSL_DIR/b-$CHAIN.img" ]; then
     tar -czf "build/shader_packs/msl_${TID}.tar.gz" -C "$MSL_DIR" "b-$CHAIN.img"
@@ -159,6 +168,7 @@ cat > build/programs.tsv <<EOF
 2	01007EF00011E000	$PWD/$G2/patched	$PWD/$G2/romfs	$PWD/$G2/msl_ios	nvn
 3	0100000000010000	$PWD/$G3/patched	$PWD/$G3/romfs	$PWD/$G3/msl_ios	nvn
 4	0100317013770000	$PWD/$G4/patched	$PWD/$G4/romfs	$PWD/$G4/msl_ios	nvn
+5	0100152000022000	$PWD/$G5/patched	$PWD/$G5/romfs	$PWD/$G5/msl_ios	nvn
 EOF
 
 cat > build/games_catalog.json <<EOF
@@ -208,6 +218,15 @@ cat > build/games_catalog.json <<EOF
       "romfs_marker": "moria/sdf/nx/data/sdf_A_0000.sdfdata",
       "shader_chain": "$CHAIN",
       "has_dlc": true
+    },
+    {
+      "index": 5,
+      "title_id": "0100152000022000",
+      "name": "Mario Kart 8 Deluxe",
+      "version": "3.0.5",
+      "romfs_marker": "UI/cmn/movie/StaffCredits.mp4",
+      "shader_chain": "$CHAIN",
+      "has_dlc": true
     }
   ]
 }
@@ -226,7 +245,7 @@ export DM_COPY_SHADERS="NO"
 export DM_PSO_GPUS="none"
 export DM_SHOW_FPS="1"
 export DM_DISPLAY_NAME="NX Launcher"
-export DM_APP_VERSION="2.0.2"
+export DM_APP_VERSION="2.0.3"
 export DM_BUNDLE_ID="org.nxnative.launcher"
 export DM_ICON="$PWD/build_inputs/launcher_icon.png"
 export CONTROL="$PWD/build_inputs/control.nacp"

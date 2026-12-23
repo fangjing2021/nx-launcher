@@ -73,6 +73,17 @@ jobs:
           restore-keys: |
             nx-shaders-rabbids-
 
+      - name: Restore MK8D Shaders Cache
+        uses: actions/cache/restore@v4
+        id: cache-mk8d
+        with:
+          path: |
+            build/games/0100152000022000/msl_ios
+            build/games/0100152000022000/shcache
+          key: nx-shaders-mk8d-${{ hashFiles('build_inputs/mk8d_shpkg.tar.gz*', 'dm/games/0100152000022000/shader_*.tsv') }}
+          restore-keys: |
+            nx-shaders-mk8d-
+
       - name: Run Launcher Build Script
         run: |
           bash scripts/ci_build_launcher.sh
@@ -122,6 +133,15 @@ jobs:
             build/games/0100317013770000/shcache
           key: nx-shaders-rabbids-${{ hashFiles('build_inputs/rabbids_shpkg.tar.gz*', 'dm/games/0100317013770000/shader_*.tsv') }}
 
+      - name: Save MK8D Shaders Cache
+        uses: actions/cache/save@v4
+        if: always() && steps.cache-mk8d.outputs.cache-hit != 'true'
+        with:
+          path: |
+            build/games/0100152000022000/msl_ios
+            build/games/0100152000022000/shcache
+          key: nx-shaders-mk8d-${{ hashFiles('build_inputs/mk8d_shpkg.tar.gz*', 'dm/games/0100152000022000/shader_*.tsv') }}
+
       - name: Upload NXLauncher IPA
         uses: actions/upload-artifact@v4
         with:
@@ -129,13 +149,11 @@ jobs:
           path: NXLauncher.ipa
           if-no-files-found: error
 
-      - name: Upload New Shader Packs (Odyssey & Sparks of Hope)
+      - name: Upload MK8D Shader Pack
         uses: actions/upload-artifact@v4
         with:
-          name: NXLauncher-shader-packs-new
-          path: |
-            build/shader_packs/msl_0100000000010000.tar.gz
-            build/shader_packs/msl_0100317013770000.tar.gz
+          name: NXLauncher-shader-pack-mk8d
+          path: build/shader_packs/msl_0100152000022000.tar.gz
           if-no-files-found: error
 
       - name: Upload Build Log on Failure
