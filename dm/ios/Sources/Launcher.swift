@@ -300,113 +300,112 @@ private struct MultiGameHubView: View {
     var body: some View {
         GeometryReader { geo in
             let isCompact = geo.size.width < 700
-            let cardH = min(geo.size.height * (isCompact ? 0.44 : 0.54), 380)
-            let cardW = cardH * 0.86
+            let cardH = min(geo.size.height * (isCompact ? 0.40 : 0.48), 350)
+            let cardW = cardH * 0.88
             let sideInset = max(24, (geo.size.width - cardW) / 2)
 
-            ZStack {
-                // Deep obsidian base + dynamic ambient blurred glow tinted by the focused game's artwork
-                Color(red: 0.04, green: 0.05, blue: 0.07)
-                    .ignoresSafeArea()
+            VStack(spacing: 0) {
+                // 1. Top Floating Liquid Glass Navigation Bar
+                topGlassBar(isCompact: isCompact)
+                    .padding(.horizontal, isCompact ? 16 : 28)
+                    .padding(.top, isCompact ? 8 : 14)
 
-                if let game = activeGame, let art = hub.icon(for: game) {
-                    Image(uiImage: art)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: geo.size.width * 1.2, height: geo.size.height * 1.2)
-                        .blur(radius: 90)
-                        .saturation(1.25)
-                        .opacity(0.38)
-                        .ignoresSafeArea()
-                        .id(game.index)
-                        .transition(.opacity)
-                        .animation(.easeInOut(duration: 0.45), value: hub.selectedIndex)
-                }
+                Spacer(minLength: 8)
 
-                RadialGradient(
-                    colors: [Color.clear, Color.black.opacity(0.62)],
-                    center: .center,
-                    startRadius: min(geo.size.width, geo.size.height) * 0.18,
-                    endRadius: max(geo.size.width, geo.size.height) * 0.72
-                )
-                .ignoresSafeArea()
-
-                VStack(spacing: 0) {
-                    // 1. Top Floating Liquid Glass Navigation Bar
-                    topGlassBar(isCompact: isCompact)
-                        .padding(.horizontal, isCompact ? 16 : 32)
-                        .padding(.top, isCompact ? 10 : 18)
-
-                    Spacer(minLength: 10)
-
-                    // 2. Horizontal Swipeable Poster Wall Carousel
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(spacing: isCompact ? 18 : 28) {
-                            ForEach(hub.games) { game in
-                                let isFocused = hub.selectedIndex == game.index
-                                let status = hub.statuses[game.index] ?? 0
-                                PosterCardView(
-                                    game: game,
-                                    art: hub.icon(for: game),
-                                    status: status,
-                                    isFocused: isFocused,
-                                    width: cardW,
-                                    height: cardH
-                                )
-                                .id(game.index)
-                                .onTapGesture {
-                                    withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
-                                        scrolledIndex = game.index
-                                        hub.select(game.index)
-                                    }
-                                }
-                            }
-                        }
-                        .scrollTargetLayout()
-                        .padding(.vertical, 24)
-                    }
-                    .contentMargins(.horizontal, sideInset, for: .scrollContent)
-                    .scrollTargetBehavior(.viewAligned)
-                    .scrollPosition(id: $scrolledIndex)
-                    .frame(height: cardH + 48)
-                    .onAppear {
-                        scrolledIndex = hub.selectedIndex
-                    }
-                    .onChange(of: scrolledIndex) { _, newVal in
-                        if let idx = newVal {
-                            withAnimation(.easeInOut(duration: 0.25)) {
-                                hub.select(idx)
-                            }
-                        }
-                    }
-
-                    // Page indicator dots
-                    HStack(spacing: 8) {
+                // 2. Horizontal Swipeable Poster Wall Carousel
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: isCompact ? 18 : 26) {
                         ForEach(hub.games) { game in
-                            let active = hub.selectedIndex == game.index
-                            Capsule()
-                                .fill(active ? Color.white : Color.white.opacity(0.28))
-                                .frame(width: active ? 22 : 7, height: 7)
-                                .animation(.spring(response: 0.3, dampingFraction: 0.8), value: hub.selectedIndex)
-                                .onTapGesture {
-                                    withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
-                                        scrolledIndex = game.index
-                                        hub.select(game.index)
-                                    }
+                            let isFocused = hub.selectedIndex == game.index
+                            let status = hub.statuses[game.index] ?? 0
+                            PosterCardView(
+                                game: game,
+                                art: hub.icon(for: game),
+                                status: status,
+                                isFocused: isFocused,
+                                width: cardW,
+                                height: cardH
+                            )
+                            .id(game.index)
+                            .onTapGesture {
+                                withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
+                                    scrolledIndex = game.index
+                                    hub.select(game.index)
                                 }
+                            }
                         }
                     }
-                    .padding(.top, 2)
-
-                    Spacer(minLength: 10)
-
-                    // 3. Bottom Floating Liquid Glass Detail Dock
-                    if let game = activeGame {
-                        bottomDetailDock(game: game, status: hub.statuses[game.index] ?? 0, isCompact: isCompact)
-                            .padding(.horizontal, isCompact ? 16 : 32)
-                            .padding(.bottom, isCompact ? 14 : 22)
+                    .scrollTargetLayout()
+                    .padding(.vertical, 20)
+                }
+                .contentMargins(.horizontal, sideInset, for: .scrollContent)
+                .scrollTargetBehavior(.viewAligned)
+                .scrollPosition(id: $scrolledIndex)
+                .frame(width: geo.size.width, height: cardH + 40)
+                .onAppear {
+                    scrolledIndex = hub.selectedIndex
+                }
+                .onChange(of: scrolledIndex) { _, newVal in
+                    if let idx = newVal {
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            hub.select(idx)
+                        }
                     }
                 }
+
+                // Page indicator dots
+                HStack(spacing: 8) {
+                    ForEach(hub.games) { game in
+                        let active = hub.selectedIndex == game.index
+                        Capsule()
+                            .fill(active ? Color.white : Color.white.opacity(0.28))
+                            .frame(width: active ? 22 : 7, height: 7)
+                            .animation(.spring(response: 0.3, dampingFraction: 0.8), value: hub.selectedIndex)
+                            .onTapGesture {
+                                withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
+                                    scrolledIndex = game.index
+                                    hub.select(game.index)
+                                }
+                            }
+                    }
+                }
+                .padding(.top, 2)
+
+                Spacer(minLength: 8)
+
+                // 3. Bottom Floating Liquid Glass Detail Dock
+                if let game = activeGame {
+                    bottomDetailDock(game: game, status: hub.statuses[game.index] ?? 0, isCompact: isCompact)
+                        .padding(.horizontal, isCompact ? 16 : 28)
+                        .padding(.bottom, isCompact ? 12 : 18)
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .background {
+                ZStack {
+                    Color(red: 0.04, green: 0.05, blue: 0.07)
+                    if let game = activeGame, let art = hub.icon(for: game) {
+                        Image(uiImage: art)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .scaleEffect(1.25)
+                            .blur(radius: 85)
+                            .saturation(1.25)
+                            .opacity(0.38)
+                            .clipped()
+                            .id(game.index)
+                            .transition(.opacity)
+                            .animation(.easeInOut(duration: 0.45), value: hub.selectedIndex)
+                    }
+                    RadialGradient(
+                        colors: [Color.clear, Color.black.opacity(0.62)],
+                        center: .center,
+                        startRadius: min(geo.size.width, geo.size.height) * 0.18,
+                        endRadius: max(geo.size.width, geo.size.height) * 0.72
+                    )
+                }
+                .ignoresSafeArea()
             }
         }
         .preferredColorScheme(.dark)
