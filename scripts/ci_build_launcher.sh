@@ -138,17 +138,36 @@ python3 dm/gfx/tools/dmsh_chain.py --header
 CHAIN=$(sed -n 's/^#define DMSH_CHAIN "\(.*\)"/\1/p' dm/gfx/nvn/dmsh_chain.h)
 echo "Shader chain: $CHAIN"
 
-echo "=== 6. Compile iOS Metal Shaders (dmsh_build.py) ==="
+echo "=== 6. Compile or Restore iOS Metal Shader Tables ==="
 export DMSH_TARGETS="ios"
 export J="4"
+if [ -f "build_inputs/shader_tables_prebuilt.tar.gz" ]; then
+  mkdir -p build/prebuilt_tables
+  tar -xzf build_inputs/shader_tables_prebuilt.tar.gz -C build/prebuilt_tables
+fi
 UNCACHED_GAMES=""
 for TID in 01004D300C5AE000 0100965017338000 01007EF00011E000 0100000000010000 0100317013770000 0100152000022000; do
   mkdir -p "build/games/$TID/msl_ios" "build/games/$TID/shcache"
   IN=$(DM_GAME="$TID" python3 dm/gfx/tools/dmsh_chain.py --inputs)
-  if { [ -f "build/games/$TID/msl_ios/b-$CHAIN.img" ] || [ -d "build/games/$TID/msl_ios/b-$CHAIN" ]; } && \
+  if [ -f "build/games/$TID/msl_ios/b-$CHAIN.img" ] && \
      [ -f "dm/games/$TID/c1_full.tsv" ] && \
      head -1 "dm/games/$TID/c1_full.tsv" 2>/dev/null | grep -q "^# chain b-$CHAIN inputs $IN "; then
-    echo "Cache hit for $TID ($CHAIN); skipping dmsh_build.py"
+    echo "Actions cache hit for $TID ($CHAIN / $IN); skipping dmsh_build.py"
+    continue
+  fi
+  if [ -z "${EXPORT_SHADER_PACKS:-}" ] && \
+     [ -f "build/prebuilt_tables/$TID/c1_full.tsv" ] && \
+     head -1 "build/prebuilt_tables/$TID/c1_full.tsv" 2>/dev/null | grep -q "^# chain b-$CHAIN inputs $IN "; then
+    cp "build/prebuilt_tables/$TID/c1_full.tsv" "dm/games/$TID/c1_full.tsv"
+    if [ -f "build/prebuilt_tables/$TID/cb_extent.tsv" ]; then
+      cp "build/prebuilt_tables/$TID/cb_extent.tsv" "dm/games/$TID/cb_extent.tsv"
+    fi
+    if [ ! -f "build/games/$TID/msl_ios/b-$CHAIN.img" ] && [ ! -d "build/games/$TID/msl_ios/b-$CHAIN" ]; then
+      mkdir -p "build/games/$TID/msl_ios/b-$CHAIN"
+      printf '# slim launcher prebuilt stamp\ngame\t%s\ninputs\t%s\n' "$TID" "$IN" > "build/games/$TID/msl_ios/b-$CHAIN/inputs.tsv"
+      touch "build/games/$TID/msl_ios/b-$CHAIN/0000000000000000_b.metallib"
+    fi
+    echo "Verified prebuilt shader tables for $TID ($CHAIN / $IN); skipping dmsh_build.py"
     continue
   fi
   echo "--- Building iOS shaders for $TID ---"
@@ -157,7 +176,7 @@ for TID in 01004D300C5AE000 0100965017338000 01007EF00011E000 0100000000010000 0
     python3 dm/gfx/tools/dmsh_build.py "build/games/$TID/shpkg" "build/games/$TID/shcache"
 done
 
-echo "=== 7. Export External Shader Pack for MK8D (0100152000022000) ==="
+echo "=== 7. Export External Shader Pack for Uncached Games ==="
 mkdir -p build/shader_packs
 for TID in 0100152000022000; do
   if [ -n "${EXPORT_SHADER_PACKS:-}" ] || [[ " $UNCACHED_GAMES " == *" $TID "* ]]; then
@@ -169,7 +188,7 @@ for TID in 0100152000022000; do
     fi
     ls -lh "build/shader_packs/msl_${TID}.tar.gz"
   else
-    echo "Skipping shader pack tar for cached $TID (set EXPORT_SHADER_PACKS=1 to force)"
+    echo "Skipping shader pack tar for prebuilt/cached $TID (set EXPORT_SHADER_PACKS=1 to force)"
   fi
 done
 
@@ -258,7 +277,7 @@ export DM_COPY_SHADERS="NO"
 export DM_PSO_GPUS="none"
 export DM_SHOW_FPS="1"
 export DM_DISPLAY_NAME="NX Launcher"
-export DM_APP_VERSION="2.0.4"
+export DM_APP_VERSION="2.0.5"
 export DM_BUNDLE_ID="org.nxnative.launcher"
 export DM_ICON="$PWD/build_inputs/launcher_icon.png"
 export CONTROL="$PWD/build_inputs/control.nacp"
