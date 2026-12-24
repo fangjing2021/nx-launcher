@@ -16,11 +16,14 @@ bool dm_ios_is_hub_mode(void);
 int dm_ios_game_status(int index, const char *title_id, const char *romfs_marker, const char *shader_chain);
 
 // Selects game `index` from the hub, configures DM_PROGRAM/DM_EMBED_TAG/DM_ROMFS/DM_MSL_DIR/DM_SAVE/DM_AOC_DIR,
-// and starts background module preload (`dm_host_preload_start`). Returns false if RomFS is missing.
+// and prepares dm_main's arguments (preload runs on boot_thread once startGame finishes its setenv calls). Returns false if RomFS or shaders are missing.
 bool dm_ios_select_game(int index, const char *title_id, const char *romfs_marker, const char *shader_chain);
 
-// Cleanly exits the running game back to the launcher hub (suspends audio, removes any pending program.bin,
-// schedules a 1s tap-to-reopen notification, and exits so iOS reclaims 100% of guest RAM).
+// Title ID of the currently selected hub game (recorded by dm_ios_select_game), or NULL when not in hub mode.
+const char *dm_ios_selected_title_id(void);
+
+// Asks for confirmation, then cleanly exits the running game back to the launcher hub (suspends audio, removes any
+// pending program.bin, schedules a 1s tap-to-reopen notification, and exits so iOS reclaims 100% of guest RAM).
 void dm_ios_return_to_hub(void);
 
 #ifdef __cplusplus

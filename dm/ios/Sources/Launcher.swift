@@ -165,7 +165,7 @@ private struct LauncherView: View {
     }
 }
 
-private struct GameCatalogEntry: Decodable, Identifiable, Equatable {
+private struct GameCatalogEntry: Decodable, Identifiable, Equatable, Sendable {
     let index: Int
     let title_id: String
     let name: String
@@ -181,28 +181,64 @@ private struct GamesCatalog: Decodable {
 }
 
 private final class HubViewModel: ObservableObject {
+    static let defaultAmbientColor = Color(hue: 0.60, saturation: 0.35, brightness: 0.18)
+
     let games: [GameCatalogEntry]
     @Published var selectedIndex: Int
     @Published var statuses: [Int: Int32] = [:]
+    @Published private(set) var ambientColors: [Int: Color] = [:]
+    private var iconCache: [Int: UIImage] = [:]
     private var models: [Int: LauncherModel] = [:]
+    private var refreshGeneration: Int = 0
+    private var saveIndexWorkItem: DispatchWorkItem?
 
     init(games: [GameCatalogEntry]) {
         self.games = games
         let saved = UserDefaults.standard.integer(forKey: "hub.lastGameIndex")
         self.selectedIndex = games.contains(where: { $0.index == saved }) ? saved : (games.first?.index ?? 0)
-        refreshStatuses()
+        for g in games {
+            if let img = Self.loadIcon(for: g) {
+                iconCache[g.index] = img
+                ambientColors[g.index] = Self.computeAmbientColor(for: img)
+            } else {
+                ambientColors[g.index] = Self.defaultAmbientColor
+            }
+        }
+        refreshStatuses(reloadIcons: false)
     }
 
     var selectedGame: GameCatalogEntry? {
         games.first(where: { $0.index == selectedIndex }) ?? games.first
     }
 
-    func refreshStatuses() {
-        var next: [Int: Int32] = [:]
-        for g in games {
-            next[g.index] = dm_ios_game_status(Int32(g.index), g.title_id, g.romfs_marker, g.shader_chain)
+    func refreshStatuses(reloadIcons: Bool = true) {
+        refreshGeneration += 1
+        let gen = refreshGeneration
+        let list = games
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var nextStatuses: [Int: Int32] = [:]
+            var nextIcons: [Int: UIImage] = [:]
+            var nextColors: [Int: Color] = [:]
+            for g in list {
+                nextStatuses[g.index] = dm_ios_game_status(Int32(g.index), g.title_id, g.romfs_marker, g.shader_chain)
+                if reloadIcons {
+                    if let img = Self.loadIcon(for: g) {
+                        nextIcons[g.index] = img
+                        nextColors[g.index] = Self.computeAmbientColor(for: img)
+                    } else {
+                        nextColors[g.index] = Self.defaultAmbientColor
+                    }
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self, self.refreshGeneration == gen else { return }
+                if reloadIcons {
+                    self.iconCache = nextIcons
+                    self.ambientColors = nextColors
+                }
+                self.statuses = nextStatuses
+            }
         }
-        statuses = next
     }
 
     func model(for game: GameCatalogEntry) -> LauncherModel {
@@ -224,6 +260,15 @@ private final class HubViewModel: ObservableObject {
     }
 
     func icon(for game: GameCatalogEntry) -> UIImage? {
+        iconCache[game.index]
+    }
+
+    func ambientColor(for game: GameCatalogEntry?) -> Color {
+        guard let game else { return Self.defaultAmbientColor }
+        return ambientColors[game.index] ?? Self.defaultAmbientColor
+    }
+
+    private static func loadIcon(for game: GameCatalogEntry) -> UIImage? {
         // Optional user-supplied custom HD poster in Documents/games/<TitleID>/poster.{jpg,png}
         if let doc = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
             let gdir = doc.appendingPathComponent("games").appendingPathComponent(game.title_id)
@@ -242,10 +287,67 @@ private final class HubViewModel: ObservableObject {
         return nil
     }
 
+    private static func computeAmbientColor(for image: UIImage) -> Color {
+        guard let cg = image.cgImage else { return defaultAmbientColor }
+        let side = 16
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        if let ctx = CGContext(
+            data: &pixels,
+            width: side,
+            height: side,
+            bitsPerComponent: 8,
+            bytesPerRow: side * 4,
+            space: cs,
+            bitmapInfo: bitmapInfo
+        ) {
+            ctx.interpolationQuality = .low
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
+        }
+        var rSum: Double = 0, gSum: Double = 0, bSum: Double = 0, weightSum: Double = 0
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let r = Double(pixels[i]) / 255.0
+            let g = Double(pixels[i + 1]) / 255.0
+            let b = Double(pixels[i + 2]) / 255.0
+            let maxC = max(r, g, b), minC = min(r, g, b)
+            let sat = maxC > 0.001 ? (maxC - minC) / maxC : 0.0
+            let w = 0.25 + sat
+            rSum += r * w
+            gSum += g * w
+            bSum += b * w
+            weightSum += w
+        }
+        guard weightSum > 0 else { return defaultAmbientColor }
+        let ui = UIColor(
+            red: CGFloat(rSum / weightSum),
+            green: CGFloat(gSum / weightSum),
+            blue: CGFloat(bSum / weightSum),
+            alpha: 1.0
+        )
+        var h: CGFloat = 0.60, s: CGFloat = 0.35, br: CGFloat = 0.18, al: CGFloat = 1.0
+        ui.getHue(&h, saturation: &s, brightness: &br, alpha: &al)
+        if s < 0.05 { h = 0.60 }
+        let clampedS = min(max(Double(s), 0.25), 0.55)
+        let clampedB = min(max(Double(br), 0.16), 0.24)
+        return Color(hue: Double(h), saturation: clampedS, brightness: clampedB)
+    }
+
     func select(_ index: Int) {
         guard selectedIndex != index else { return }
         selectedIndex = index
-        UserDefaults.standard.set(index, forKey: "hub.lastGameIndex")
+        saveIndexWorkItem?.cancel()
+        let work = DispatchWorkItem {
+            UserDefaults.standard.set(index, forKey: "hub.lastGameIndex")
+        }
+        saveIndexWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+
+    func persistSelection() {
+        saveIndexWorkItem?.cancel()
+        saveIndexWorkItem = nil
+        UserDefaults.standard.set(selectedIndex, forKey: "hub.lastGameIndex")
     }
 }
 
@@ -288,10 +390,36 @@ private extension View {
     }
 }
 
+private struct MemoryPillView: View {
+    @State private var memory = os_proc_available_memory()
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(Color.green)
+                .frame(width: 7, height: 7)
+                .shadow(color: .green.opacity(0.7), radius: 4)
+            Text("\(ByteCountFormatter.string(fromByteCount: Int64(memory), countStyle: .memory)) Free")
+                .font(.caption.weight(.medium))
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(0.88))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(Color.white.opacity(0.10), in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.75))
+        .task {
+            while !Task.isCancelled {
+                memory = os_proc_available_memory()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+}
+
 private struct MultiGameHubView: View {
     @StateObject var hub: HubViewModel
     let launch: (GameCatalogEntry, LauncherModel) -> Void
-    @State private var memory = os_proc_available_memory()
     @State private var scrolledIndex: Int?
     @State private var showSettings = false
 
@@ -314,7 +442,7 @@ private struct MultiGameHubView: View {
 
                 // 2. Horizontal Swipeable Poster Wall Carousel
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: isCompact ? 18 : 26) {
+                    HStack(spacing: isCompact ? 18 : 26) {
                         ForEach(hub.games) { game in
                             let isFocused = hub.selectedIndex == game.index
                             let status = hub.statuses[game.index] ?? 0
@@ -326,13 +454,18 @@ private struct MultiGameHubView: View {
                                 width: cardW,
                                 height: cardH
                             )
-                            .id(game.index)
+                            .scrollTransition(.interactive, axis: .horizontal) { content, phase in
+                                content
+                                    .scaleEffect(phase.isIdentity ? 1.04 : 0.90)
+                                    .opacity(phase.isIdentity ? 1.0 : 0.92)
+                            }
                             .onTapGesture {
                                 withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
                                     scrolledIndex = game.index
-                                    hub.select(game.index)
                                 }
+                                hub.select(game.index)
                             }
+                            .id(game.index)
                         }
                     }
                     .scrollTargetLayout()
@@ -340,16 +473,14 @@ private struct MultiGameHubView: View {
                 }
                 .contentMargins(.horizontal, sideInset, for: .scrollContent)
                 .scrollTargetBehavior(.viewAligned)
-                .scrollPosition(id: $scrolledIndex)
+                .scrollPosition(id: $scrolledIndex, anchor: .center)
                 .frame(width: geo.size.width, height: cardH + 40)
                 .onAppear {
                     scrolledIndex = hub.selectedIndex
                 }
                 .onChange(of: scrolledIndex) { _, newVal in
                     if let idx = newVal {
-                        withAnimation(.easeInOut(duration: 0.25)) {
-                            hub.select(idx)
-                        }
+                        hub.select(idx)
                     }
                 }
 
@@ -364,8 +495,8 @@ private struct MultiGameHubView: View {
                             .onTapGesture {
                                 withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
                                     scrolledIndex = game.index
-                                    hub.select(game.index)
                                 }
+                                hub.select(game.index)
                             }
                     }
                 }
@@ -382,27 +513,21 @@ private struct MultiGameHubView: View {
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .background {
+                let glow = hub.ambientColor(for: activeGame)
                 ZStack {
                     Color(red: 0.04, green: 0.05, blue: 0.07)
-                    if let game = activeGame, let art = hub.icon(for: game) {
-                        Image(uiImage: art)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .scaleEffect(1.25)
-                            .blur(radius: 85)
-                            .saturation(1.25)
-                            .opacity(0.38)
-                            .clipped()
-                            .id(game.index)
-                            .transition(.opacity)
-                            .animation(.easeInOut(duration: 0.45), value: hub.selectedIndex)
-                    }
                     RadialGradient(
-                        colors: [Color.clear, Color.black.opacity(0.62)],
-                        center: .center,
-                        startRadius: min(geo.size.width, geo.size.height) * 0.18,
+                        colors: [glow, Color.clear],
+                        center: UnitPoint(x: 0.5, y: 0.45),
+                        startRadius: 12,
                         endRadius: max(geo.size.width, geo.size.height) * 0.72
+                    )
+                    .animation(.easeInOut(duration: 0.35), value: hub.selectedIndex)
+                    RadialGradient(
+                        colors: [Color.clear, Color.black.opacity(0.45)],
+                        center: .center,
+                        startRadius: min(geo.size.width, geo.size.height) * 0.22,
+                        endRadius: max(geo.size.width, geo.size.height) * 0.78
                     )
                 }
                 .ignoresSafeArea()
@@ -417,12 +542,6 @@ private struct MultiGameHubView: View {
                     status: hub.statuses[game.index] ?? 0,
                     m: hub.model(for: game)
                 )
-            }
-        }
-        .task {
-            while !Task.isCancelled {
-                memory = os_proc_available_memory()
-                try? await Task.sleep(for: .seconds(2))
             }
         }
     }
@@ -468,20 +587,7 @@ private struct MultiGameHubView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Refresh")
 
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(Color.green)
-                    .frame(width: 7, height: 7)
-                    .shadow(color: .green.opacity(0.7), radius: 4)
-                Text("\(ByteCountFormatter.string(fromByteCount: Int64(memory), countStyle: .memory)) Free")
-                    .font(.caption.weight(.medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.88))
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(Color.white.opacity(0.10), in: Capsule())
-            .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.75))
+            MemoryPillView()
 
             Button {
                 showSettings = true
@@ -507,7 +613,7 @@ private struct MultiGameHubView: View {
         let hasRomFS = (status & 1) != 0
         let hasShaders = (status & 2) != 0
         let hasDLC = (status & 4) != 0
-        let ready = hasRomFS
+        let ready = (status & 3) == 3
 
         HStack(spacing: isCompact ? 10 : 16) {
             VStack(alignment: .leading, spacing: 4) {
@@ -615,7 +721,7 @@ private struct PosterCardView: View {
     let width: CGFloat
     let height: CGFloat
 
-    private var ready: Bool { (status & 1) != 0 }
+    private var ready: Bool { (status & 3) == 3 }
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
@@ -639,15 +745,14 @@ private struct PosterCardView: View {
                 )
             }
 
-            // Subtle bottom sheen for legibility
-            LinearGradient(
-                colors: [Color.clear, Color.black.opacity(0.55)],
-                startPoint: .center,
-                endPoint: .bottom
-            )
-            .frame(height: height * 0.42)
-
             if !ready {
+                LinearGradient(
+                    colors: [Color.clear, Color.black.opacity(0.55)],
+                    startPoint: .center,
+                    endPoint: .bottom
+                )
+                .frame(height: height * 0.42)
+
                 HStack(spacing: 5) {
                     Circle().fill(Color.orange).frame(width: 6, height: 6)
                     Text("Files needed")
@@ -668,21 +773,14 @@ private struct PosterCardView: View {
                     LinearGradient(
                         colors: isFocused
                             ? [Color.white.opacity(0.68), Color.white.opacity(0.18), Color.white.opacity(0.45)]
-                            : [Color.white.opacity(0.20), Color.white.opacity(0.05)],
+                            : [Color.white.opacity(0.22), Color.white.opacity(0.06)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),
                     lineWidth: isFocused ? 2.0 : 1.0
                 )
         )
-        .shadow(
-            color: Color.black.opacity(isFocused ? 0.65 : 0.35),
-            radius: isFocused ? 26 : 10,
-            y: isFocused ? 14 : 6
-        )
-        .scaleEffect(isFocused ? 1.04 : 0.90)
-        .opacity(isFocused ? 1.0 : 0.65)
-        .animation(.spring(response: 0.36, dampingFraction: 0.82), value: isFocused)
+        .shadow(color: Color.black.opacity(0.50), radius: 18, y: 10)
     }
 }
 
@@ -804,13 +902,19 @@ public func dmShowLauncher(_ viewController: UnsafeMutableRawPointer, _ done: @c
         var host: UIViewController?
         let view = MultiGameHubView(hub: hubModel) { game, model in
             guard let h = host else { return }
+            let st = dm_ios_game_status(Int32(game.index), game.title_id, game.romfs_marker, game.shader_chain)
+            guard (st & 3) == 3 else {
+                hubModel.refreshStatuses()
+                return
+            }
+            hubModel.persistSelection()
+            model.apply()
             guard dm_ios_select_game(Int32(game.index), game.title_id, game.romfs_marker, game.shader_chain) else {
                 hubModel.refreshStatuses()
                 return
             }
             host = nil
             gameMenuModel = model
-            model.apply()
             h.dismiss(animated: false) { done() }
         }
         let h = DmHostingController(rootView: view)

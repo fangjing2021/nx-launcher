@@ -77,7 +77,7 @@ unpack_tar() {
   fi
 }
 
-echo "=== 4. Unpack Preprocessed Assets for All 5 Games ==="
+echo "=== 4. Unpack Preprocessed Assets for All 6 Games ==="
 # Program 0: Kirby and the Forgotten Land (01004D300C5AE000)
 G0="build/games/01004D300C5AE000"
 mkdir -p "$G0/romfs/mov/EventMovie"
@@ -141,9 +141,18 @@ echo "Shader chain: $CHAIN"
 echo "=== 6. Compile iOS Metal Shaders (dmsh_build.py) ==="
 export DMSH_TARGETS="ios"
 export J="4"
+UNCACHED_GAMES=""
 for TID in 01004D300C5AE000 0100965017338000 01007EF00011E000 0100000000010000 0100317013770000 0100152000022000; do
-  echo "--- Building iOS shaders for $TID ---"
   mkdir -p "build/games/$TID/msl_ios" "build/games/$TID/shcache"
+  IN=$(DM_GAME="$TID" python3 dm/gfx/tools/dmsh_chain.py --inputs)
+  if { [ -f "build/games/$TID/msl_ios/b-$CHAIN.img" ] || [ -d "build/games/$TID/msl_ios/b-$CHAIN" ]; } && \
+     [ -f "dm/games/$TID/c1_full.tsv" ] && \
+     head -1 "dm/games/$TID/c1_full.tsv" 2>/dev/null | grep -q "^# chain b-$CHAIN inputs $IN "; then
+    echo "Cache hit for $TID ($CHAIN); skipping dmsh_build.py"
+    continue
+  fi
+  echo "--- Building iOS shaders for $TID ---"
+  UNCACHED_GAMES="$UNCACHED_GAMES $TID"
   DM_GAME="$TID" IOSOUT="build/games/$TID/msl_ios" \
     python3 dm/gfx/tools/dmsh_build.py "build/games/$TID/shpkg" "build/games/$TID/shcache"
 done
@@ -151,13 +160,17 @@ done
 echo "=== 7. Export External Shader Pack for MK8D (0100152000022000) ==="
 mkdir -p build/shader_packs
 for TID in 0100152000022000; do
-  MSL_DIR="build/games/$TID/msl_ios"
-  if [ -f "$MSL_DIR/b-$CHAIN.img" ]; then
-    tar -czf "build/shader_packs/msl_${TID}.tar.gz" -C "$MSL_DIR" "b-$CHAIN.img"
+  if [ -n "${EXPORT_SHADER_PACKS:-}" ] || [[ " $UNCACHED_GAMES " == *" $TID "* ]]; then
+    MSL_DIR="build/games/$TID/msl_ios"
+    if [ -f "$MSL_DIR/b-$CHAIN.img" ]; then
+      tar -czf "build/shader_packs/msl_${TID}.tar.gz" -C "$MSL_DIR" "b-$CHAIN.img"
+    else
+      tar -czf "build/shader_packs/msl_${TID}.tar.gz" -C "$MSL_DIR" "b-$CHAIN"
+    fi
+    ls -lh "build/shader_packs/msl_${TID}.tar.gz"
   else
-    tar -czf "build/shader_packs/msl_${TID}.tar.gz" -C "$MSL_DIR" "b-$CHAIN"
+    echo "Skipping shader pack tar for cached $TID (set EXPORT_SHADER_PACKS=1 to force)"
   fi
-  ls -lh "build/shader_packs/msl_${TID}.tar.gz"
 done
 
 echo "=== 8. Generate PROGRAMS_TSV and games_catalog.json ==="
@@ -245,7 +258,7 @@ export DM_COPY_SHADERS="NO"
 export DM_PSO_GPUS="none"
 export DM_SHOW_FPS="1"
 export DM_DISPLAY_NAME="NX Launcher"
-export DM_APP_VERSION="2.0.3"
+export DM_APP_VERSION="2.0.4"
 export DM_BUNDLE_ID="org.nxnative.launcher"
 export DM_ICON="$PWD/build_inputs/launcher_icon.png"
 export CONTROL="$PWD/build_inputs/control.nacp"

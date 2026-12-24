@@ -2,6 +2,7 @@
 // The game files (RomFS) ship inside the App at <App>/romfs; Documents/romfs.img (one image, scripts/push_romfs.sh; its name in any letter case) or a Documents/romfs folder is also accepted (lets you swap them without reinstalling). The DLC folder aoc/ likewise: Documents/aoc, else <App>/aoc.
 #import <UIKit/UIKit.h>
 #import <Metal/Metal.h>
+#include <limits.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -127,6 +128,7 @@ static void romfs_identity_report(NSString *doc) {
 
 static NSString *program_env(void);
 static int g_hub_mode;
+static char g_selected_tid[32];
 
 static NSString *hub_romfs_for_game(int index, NSString *tid, NSString *marker) {
     NSFileManager *fm = NSFileManager.defaultManager;
@@ -163,8 +165,17 @@ static BOOL dir_has_shaders(NSString *dir, NSString *chain) {
     BOOL isDir = NO;
     if (![fm fileExistsAtPath:dir isDirectory:&isDir] || !isDir) return NO;
     if (chain.length) {
-        NSString *exact = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"b-%@.img", chain]];
-        if ([fm fileExistsAtPath:exact]) return YES;
+        NSString *exactImg = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"b-%@.img", chain]];
+        BOOL imgDir = NO;
+        if ([fm fileExistsAtPath:exactImg isDirectory:&imgDir] && !imgDir) return YES;
+        NSString *exactDir = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"b-%@", chain]];
+        BOOL subDir = NO;
+        if ([fm fileExistsAtPath:exactDir isDirectory:&subDir] && subDir) {
+            for (NSString *f in [fm contentsOfDirectoryAtPath:exactDir error:nil]) {
+                if ([f hasSuffix:@".metallib"]) return YES;
+            }
+        }
+        return NO;
     }
     for (NSString *f in [fm contentsOfDirectoryAtPath:dir error:nil]) {
         if (([f hasPrefix:@"b-"] && [f hasSuffix:@".img"]) || [f hasSuffix:@".metallib"]) return YES;
@@ -193,6 +204,7 @@ static NSString *hub_aoc_for_game(NSString *tid) {
 }
 
 bool dm_ios_is_hub_mode(void) { return g_hub_mode != 0; }
+const char *dm_ios_selected_title_id(void) { return g_hub_mode && g_selected_tid[0] ? g_selected_tid : NULL; }
 
 int dm_ios_game_status(int index, const char *title_id, const char *romfs_marker, const char *shader_chain) {
     if (!title_id || !*title_id) return 0;
@@ -222,9 +234,14 @@ bool dm_ios_select_game(int index, const char *title_id, const char *romfs_marke
             fprintf(stderr, "[RED] hub: RomFS missing for %s (index %d)\n", title_id, index);
             return false;
         }
+        NSString *msl = hub_msl_for_game(index, tid, chain);
+        if (!msl) {
+            fprintf(stderr, "[RED] hub: shaders missing for %s (index %d, chain %s)\n", title_id, index, chain.UTF8String);
+            return false;
+        }
+        snprintf(g_selected_tid, sizeof g_selected_tid, "%s", title_id);
         NSString *prog = [NSString stringWithFormat:@"p%d", index];
         NSString *dmdir = [[res stringByAppendingPathComponent:@"dm"] stringByAppendingPathComponent:prog];
-        NSString *msl = hub_msl_for_game(index, tid, chain) ?: [[res stringByAppendingPathComponent:@"msl"] stringByAppendingPathComponent:prog];
         // Per-game save isolation: Documents/saves/<TitleID>/save (with legacy Documents/save fallback for Kirby)
         NSString *saveRoot = [[doc stringByAppendingPathComponent:@"saves"] stringByAppendingPathComponent:tid];
         NSString *saveDir = [saveRoot stringByAppendingPathComponent:@"save"];
@@ -259,10 +276,12 @@ bool dm_ios_select_game(int index, const char *title_id, const char *romfs_marke
 
         fprintf(stderr, "hub: selected program %d (%s)\n  romfs=%s\n  msl=%s\n  save=%s\n",
                 index, title_id, romfs.fileSystemRepresentation, msl.fileSystemRepresentation, saveDir.fileSystemRepresentation);
-        g_argv[0] = strdup("dmhost");
-        g_argv[1] = strdup(dmdir.fileSystemRepresentation);
+        static char s_arg0[] = "dmhost";
+        static char s_arg1[PATH_MAX];
+        snprintf(s_arg1, sizeof s_arg1, "%s", dmdir.fileSystemRepresentation);
+        g_argv[0] = s_arg0;
+        g_argv[1] = s_arg1;
         g_argc = 2;
-        dm_host_preload_start(g_argc, g_argv);
         return true;
     }
 }
@@ -292,8 +311,18 @@ static int boot_env(void) {
     // Neither old diagnostic files nor bundled defaults may lock those rows.
     NSMutableSet<NSString *> *launcher_keys = [NSMutableSet set];
     NSData *settings_data = [NSData dataWithContentsOfFile:[res stringByAppendingPathComponent:@"dm/launcher.json"]];
-    NSDictionary *settings_file = settings_data ? [NSJSONSerialization JSONObjectWithData:settings_data options:0 error:nil] : nil;
-    for (NSDictionary *row in settings_file[@"settings"]) if ([row[@"env"] isKindOfClass:NSString.class]) [launcher_keys addObject:row[@"env"]];
+    if (settings_data) {
+        NSDictionary *settings_file = [NSJSONSerialization JSONObjectWithData:settings_data options:0 error:nil];
+        for (NSDictionary *row in settings_file[@"settings"]) if ([row[@"env"] isKindOfClass:NSString.class]) [launcher_keys addObject:row[@"env"]];
+    } else {
+        for (int i = 0; i < 16; i++) {
+            NSString *p = [res stringByAppendingPathComponent:[NSString stringWithFormat:@"dm/p%d/launcher.json", i]];
+            NSData *d = [NSData dataWithContentsOfFile:p];
+            if (!d) continue;
+            NSDictionary *sf = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+            for (NSDictionary *row in sf[@"settings"]) if ([row[@"env"] isKindOfClass:NSString.class]) [launcher_keys addObject:row[@"env"]];
+        }
+    }
 #endif
     for (NSString *ef in @[[doc stringByAppendingPathComponent:@"env.txt"], [[res stringByAppendingPathComponent:@"dm"] stringByAppendingPathComponent:@"env.txt"]]) {
         NSString *txt = [NSString stringWithContentsOfFile:ef encoding:NSUTF8StringEncoding error:nil];

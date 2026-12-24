@@ -1,6 +1,7 @@
 // See CloudSaves.h.
 
 #import "CloudSaves.h"
+#import "DmGameHub.h"
 
 static NSString *const kCloudSaves = @"cloudSavesBookmark";
 
@@ -71,6 +72,11 @@ void dm_cloud_saves_env(void) {
     NSString *folder = dm_cloud_saves_path(&stale);
     if (stale && !folder) fprintf(stderr, "boot: the cloud-save folder needs to be chosen again (the app is signed differently now); cloud saves are off\n");
     if (folder.length) {
+        const char *tid = dm_ios_is_hub_mode() ? dm_ios_selected_title_id() : NULL;
+        if (tid && *tid) {
+            folder = [folder stringByAppendingPathComponent:@(tid)];
+            [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
+        }
         setenv("DM_SAVE_SYNC", folder.fileSystemRepresentation, 1); fromPick = YES;
         fprintf(stderr, "boot: cloud saves through %s\n", folder.fileSystemRepresentation);
     } else if (fromPick) { unsetenv("DM_SAVE_SYNC"); fromPick = NO; }

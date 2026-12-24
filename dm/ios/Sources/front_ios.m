@@ -433,7 +433,7 @@ void front_program_handoff(int index, const char *name) {   // front.h; on the g
     else if (err) LOG("[RED] front end: the notification for program %d could not be scheduled: %s", index, err.localizedDescription.UTF8String);
     else LOG("front end: \"Starting %s\" shown, notification for program %d scheduled", nm.UTF8String, index);
 }
-void dm_ios_return_to_hub(void) {
+static void dm_ios_perform_return_to_hub(void) {
     dm_audio_suspend(1);
     NSString *doc = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)[0];
     [NSFileManager.defaultManager removeItemAtPath:[doc stringByAppendingPathComponent:@"program.bin"] error:nil];
@@ -465,6 +465,36 @@ void dm_ios_return_to_hub(void) {
         LOG("front end: returning to game hub (clean exit)");
         fflush(stderr);
         _exit(0);
+    });
+}
+static void dm_ios_present_return_to_hub_alert(void) {
+    UIViewController *vc = g_root;
+    for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
+        if ([s isKindOfClass:UIWindowScene.class])
+            for (UIWindow *w in ((UIWindowScene *)s).windows)
+                if (w.isKeyWindow && w.rootViewController) vc = w.rootViewController;
+    while (vc.presentedViewController && !vc.presentedViewController.isBeingDismissed)
+        vc = vc.presentedViewController;
+    if (!vc) { dm_ios_perform_return_to_hub(); return; }
+    if (vc.presentedViewController.isBeingDismissed || vc.isBeingDismissed) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            dm_ios_present_return_to_hub_alert();
+        });
+        return;
+    }
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Return to Game Hub?"
+        message:@"Make sure you have saved your progress in-game first. The current game will close to free memory \u2014 tap the notification or app icon to reopen NX Launcher."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"Return to Hub" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+        (void)a;
+        dm_ios_perform_return_to_hub();
+    }]];
+    [vc presentViewController:ac animated:YES completion:nil];
+}
+void dm_ios_return_to_hub(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        dm_ios_present_return_to_hub_alert();
     });
 }
 void front_run(void (*guest)(void)) { guest(); }   // Already on main.m's big-stack thread

@@ -25,8 +25,11 @@ jobs:
           path: |
             build/games/01004D300C5AE000/msl_ios
             build/games/01004D300C5AE000/shcache
-          key: nx-shaders-kirby-${{ hashFiles('build_inputs/kirby_shpkg.tar.gz*', 'dm/games/01004D300C5AE000/shader_*.tsv') }}
+            dm/games/01004D300C5AE000/c1_full.tsv
+            dm/games/01004D300C5AE000/cb_extent.tsv
+          key: nx-shaders2-kirby-${{ hashFiles('build_inputs/kirby_shpkg.tar.gz*', 'dm/games/01004D300C5AE000/shader_*.tsv') }}
           restore-keys: |
+            nx-shaders2-kirby-
             nx-shaders-kirby-
 
       - name: Restore Jamboree Shaders Cache
@@ -36,8 +39,11 @@ jobs:
           path: |
             build/games/0100965017338000/msl_ios
             build/games/0100965017338000/shcache
-          key: nx-shaders-jamboree-${{ hashFiles('build_inputs/jamboree_shpkg.tar.gz*', 'dm/games/0100965017338000/shader_*.tsv') }}
+            dm/games/0100965017338000/c1_full.tsv
+            dm/games/0100965017338000/cb_extent.tsv
+          key: nx-shaders2-jamboree-${{ hashFiles('build_inputs/jamboree_shpkg.tar.gz*', 'dm/games/0100965017338000/shader_*.tsv') }}
           restore-keys: |
+            nx-shaders2-jamboree-
             nx-shaders-jamboree-
 
       - name: Restore BotW Shaders Cache
@@ -47,8 +53,11 @@ jobs:
           path: |
             build/games/01007EF00011E000/msl_ios
             build/games/01007EF00011E000/shcache
-          key: nx-shaders-botw-${{ hashFiles('build_inputs/botw_shpkg.tar.gz*', 'dm/games/01007EF00011E000/shader_*.tsv') }}
+            dm/games/01007EF00011E000/c1_full.tsv
+            dm/games/01007EF00011E000/cb_extent.tsv
+          key: nx-shaders2-botw-${{ hashFiles('build_inputs/botw_shpkg.tar.gz*', 'dm/games/01007EF00011E000/shader_*.tsv') }}
           restore-keys: |
+            nx-shaders2-botw-
             nx-shaders-botw-
 
       - name: Restore Odyssey Shaders Cache
@@ -58,8 +67,11 @@ jobs:
           path: |
             build/games/0100000000010000/msl_ios
             build/games/0100000000010000/shcache
-          key: nx-shaders-odyssey-${{ hashFiles('build_inputs/odyssey_shpkg.tar.gz*', 'dm/games/0100000000010000/shader_*.tsv') }}
+            dm/games/0100000000010000/c1_full.tsv
+            dm/games/0100000000010000/cb_extent.tsv
+          key: nx-shaders2-odyssey-${{ hashFiles('build_inputs/odyssey_shpkg.tar.gz*', 'dm/games/0100000000010000/shader_*.tsv') }}
           restore-keys: |
+            nx-shaders2-odyssey-
             nx-shaders-odyssey-
 
       - name: Restore Sparks of Hope Shaders Cache
@@ -69,8 +81,11 @@ jobs:
           path: |
             build/games/0100317013770000/msl_ios
             build/games/0100317013770000/shcache
-          key: nx-shaders-rabbids-${{ hashFiles('build_inputs/rabbids_shpkg.tar.gz*', 'dm/games/0100317013770000/shader_*.tsv') }}
+            dm/games/0100317013770000/c1_full.tsv
+            dm/games/0100317013770000/cb_extent.tsv
+          key: nx-shaders2-rabbids-${{ hashFiles('build_inputs/rabbids_shpkg.tar.gz*', 'dm/games/0100317013770000/shader_*.tsv') }}
           restore-keys: |
+            nx-shaders2-rabbids-
             nx-shaders-rabbids-
 
       - name: Restore MK8D Shaders Cache
@@ -80,8 +95,11 @@ jobs:
           path: |
             build/games/0100152000022000/msl_ios
             build/games/0100152000022000/shcache
-          key: nx-shaders-mk8d-${{ hashFiles('build_inputs/mk8d_shpkg.tar.gz*', 'dm/games/0100152000022000/shader_*.tsv') }}
+            dm/games/0100152000022000/c1_full.tsv
+            dm/games/0100152000022000/cb_extent.tsv
+          key: nx-shaders2-mk8d-${{ hashFiles('build_inputs/mk8d_shpkg.tar.gz*', 'dm/games/0100152000022000/shader_*.tsv') }}
           restore-keys: |
+            nx-shaders2-mk8d-
             nx-shaders-mk8d-
 
       - name: Run Launcher Build Script
@@ -90,57 +108,69 @@ jobs:
 
       - name: Save Kirby Shaders Cache
         uses: actions/cache/save@v4
-        if: always() && steps.cache-kirby.outputs.cache-hit != 'true'
+        if: success() && steps.cache-kirby.outputs.cache-hit != 'true'
         with:
           path: |
             build/games/01004D300C5AE000/msl_ios
             build/games/01004D300C5AE000/shcache
-          key: nx-shaders-kirby-${{ hashFiles('build_inputs/kirby_shpkg.tar.gz*', 'dm/games/01004D300C5AE000/shader_*.tsv') }}
+            dm/games/01004D300C5AE000/c1_full.tsv
+            dm/games/01004D300C5AE000/cb_extent.tsv
+          key: nx-shaders2-kirby-${{ hashFiles('build_inputs/kirby_shpkg.tar.gz*', 'dm/games/01004D300C5AE000/shader_*.tsv') }}
 
       - name: Save Jamboree Shaders Cache
         uses: actions/cache/save@v4
-        if: always() && steps.cache-jamboree.outputs.cache-hit != 'true'
+        if: success() && steps.cache-jamboree.outputs.cache-hit != 'true'
         with:
           path: |
             build/games/0100965017338000/msl_ios
             build/games/0100965017338000/shcache
-          key: nx-shaders-jamboree-${{ hashFiles('build_inputs/jamboree_shpkg.tar.gz*', 'dm/games/0100965017338000/shader_*.tsv') }}
+            dm/games/0100965017338000/c1_full.tsv
+            dm/games/0100965017338000/cb_extent.tsv
+          key: nx-shaders2-jamboree-${{ hashFiles('build_inputs/jamboree_shpkg.tar.gz*', 'dm/games/0100965017338000/shader_*.tsv') }}
 
       - name: Save BotW Shaders Cache
         uses: actions/cache/save@v4
-        if: always() && steps.cache-botw.outputs.cache-hit != 'true'
+        if: success() && steps.cache-botw.outputs.cache-hit != 'true'
         with:
           path: |
             build/games/01007EF00011E000/msl_ios
             build/games/01007EF00011E000/shcache
-          key: nx-shaders-botw-${{ hashFiles('build_inputs/botw_shpkg.tar.gz*', 'dm/games/01007EF00011E000/shader_*.tsv') }}
+            dm/games/01007EF00011E000/c1_full.tsv
+            dm/games/01007EF00011E000/cb_extent.tsv
+          key: nx-shaders2-botw-${{ hashFiles('build_inputs/botw_shpkg.tar.gz*', 'dm/games/01007EF00011E000/shader_*.tsv') }}
 
       - name: Save Odyssey Shaders Cache
         uses: actions/cache/save@v4
-        if: always() && steps.cache-odyssey.outputs.cache-hit != 'true'
+        if: success() && steps.cache-odyssey.outputs.cache-hit != 'true'
         with:
           path: |
             build/games/0100000000010000/msl_ios
             build/games/0100000000010000/shcache
-          key: nx-shaders-odyssey-${{ hashFiles('build_inputs/odyssey_shpkg.tar.gz*', 'dm/games/0100000000010000/shader_*.tsv') }}
+            dm/games/0100000000010000/c1_full.tsv
+            dm/games/0100000000010000/cb_extent.tsv
+          key: nx-shaders2-odyssey-${{ hashFiles('build_inputs/odyssey_shpkg.tar.gz*', 'dm/games/0100000000010000/shader_*.tsv') }}
 
       - name: Save Sparks of Hope Shaders Cache
         uses: actions/cache/save@v4
-        if: always() && steps.cache-rabbids.outputs.cache-hit != 'true'
+        if: success() && steps.cache-rabbids.outputs.cache-hit != 'true'
         with:
           path: |
             build/games/0100317013770000/msl_ios
             build/games/0100317013770000/shcache
-          key: nx-shaders-rabbids-${{ hashFiles('build_inputs/rabbids_shpkg.tar.gz*', 'dm/games/0100317013770000/shader_*.tsv') }}
+            dm/games/0100317013770000/c1_full.tsv
+            dm/games/0100317013770000/cb_extent.tsv
+          key: nx-shaders2-rabbids-${{ hashFiles('build_inputs/rabbids_shpkg.tar.gz*', 'dm/games/0100317013770000/shader_*.tsv') }}
 
       - name: Save MK8D Shaders Cache
         uses: actions/cache/save@v4
-        if: always() && steps.cache-mk8d.outputs.cache-hit != 'true'
+        if: success() && steps.cache-mk8d.outputs.cache-hit != 'true'
         with:
           path: |
             build/games/0100152000022000/msl_ios
             build/games/0100152000022000/shcache
-          key: nx-shaders-mk8d-${{ hashFiles('build_inputs/mk8d_shpkg.tar.gz*', 'dm/games/0100152000022000/shader_*.tsv') }}
+            dm/games/0100152000022000/c1_full.tsv
+            dm/games/0100152000022000/cb_extent.tsv
+          key: nx-shaders2-mk8d-${{ hashFiles('build_inputs/mk8d_shpkg.tar.gz*', 'dm/games/0100152000022000/shader_*.tsv') }}
 
       - name: Upload NXLauncher IPA
         uses: actions/upload-artifact@v4
@@ -154,7 +184,7 @@ jobs:
         with:
           name: NXLauncher-shader-pack-mk8d
           path: build/shader_packs/msl_0100152000022000.tar.gz
-          if-no-files-found: error
+          if-no-files-found: ignore
 
       - name: Upload Build Log on Failure
         if: failure()
